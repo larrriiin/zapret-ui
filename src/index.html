@@ -91,105 +91,21 @@
             animation: secFadeIn 0.16s ease forwards;
         }
 
-        /* Neon Lamp Divider styles */
         .status-lamp {
             width: 96px;
             height: 4px;
             border-radius: 99px;
-            margin: 0 auto 20px auto;
-            transition: background 0.3s ease, box-shadow 0.3s ease;
+            margin: 0 auto 20px;
+            transition: none;
         }
 
         .status-lamp.is-off {
-            background: color-mix(in srgb, var(--color-on-surface) 8%, transparent) !important;
-            box-shadow: 0 0 0px transparent !important;
-            opacity: 0.35 !important;
-            transition: background 1.5s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 1.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 1.5s ease !important;
+            background: color-mix(in srgb, var(--color-on-surface) 8%, transparent);
+            opacity: 0.35;
         }
 
         .status-lamp.is-on {
-            opacity: 1 !important;
-            animation: neon-spark 0.6s ease-out forwards, neon-glow 28s infinite 0.6s;
-            transition: none !important;
-        }
-
-        @keyframes neon-spark {
-            0% { opacity: 0.1; background: color-mix(in srgb, var(--color-on-surface) 8%, transparent); box-shadow: none; }
-            10% { opacity: 0.8; background: linear-gradient(90deg, transparent, var(--color-primary), transparent); box-shadow: 0 0 15px color-mix(in srgb, var(--color-primary) 60%, transparent); }
-            15% { opacity: 0.2; background: color-mix(in srgb, var(--color-on-surface) 8%, transparent); box-shadow: none; }
-            25% { opacity: 0.9; background: linear-gradient(90deg, transparent, var(--color-secondary), transparent); box-shadow: 0 0 25px color-mix(in srgb, var(--color-secondary) 70%, transparent); }
-            30% { opacity: 0.3; background: color-mix(in srgb, var(--color-on-surface) 8%, transparent); box-shadow: none; }
-            45% { opacity: 0.7; background: linear-gradient(90deg, transparent, var(--color-primary), transparent); box-shadow: 0 0 15px color-mix(in srgb, var(--color-primary) 50%, transparent); }
-            50% { opacity: 0.2; background: color-mix(in srgb, var(--color-on-surface) 8%, transparent); box-shadow: none; }
-            65% { opacity: 0.95; background: linear-gradient(90deg, transparent, var(--color-secondary), var(--color-primary), transparent); box-shadow: 0 0 35px color-mix(in srgb, var(--color-primary) 80%, transparent), 0 0 20px color-mix(in srgb, var(--color-secondary) 50%, transparent); }
-            70% { opacity: 0.5; background: color-mix(in srgb, var(--color-on-surface) 8%, transparent); box-shadow: none; }
-            85% { opacity: 1; background: linear-gradient(90deg, transparent, var(--color-primary), transparent); box-shadow: 0 0 35px color-mix(in srgb, var(--color-primary) 90%, transparent); }
-            100% { opacity: 1; background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary) 70%, transparent 100%); box-shadow: 0 0 20px color-mix(in srgb, var(--color-primary) 80%, transparent), 0 0 35px color-mix(in srgb, var(--color-primary) 40%, transparent); }
-        }
-
-        @keyframes neon-glow {
-            /* Steady Purple state */
-            0%, 25%, 50%, 70%, 100% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 18px color-mix(in srgb, var(--color-primary) 65%, transparent), 0 0 28px color-mix(in srgb, var(--color-primary-dim) 35%, transparent);
-                opacity: 1;
-            }
-            12%, 37%, 62% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 26px color-mix(in srgb, var(--color-primary) 90%, transparent), 0 0 40px color-mix(in srgb, var(--color-primary) 45%, transparent);
-                opacity: 1;
-            }
-
-            /* 40%: single realistic quick neon double-flicker */
-            40% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 6px color-mix(in srgb, var(--color-primary) 25%, transparent), 0 0 10px color-mix(in srgb, var(--color-primary-dim) 10%, transparent);
-                opacity: 0.55;
-            }
-            40.4% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 22px color-mix(in srgb, var(--color-primary) 80%, transparent);
-                opacity: 0.95;
-            }
-            40.8% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 8px color-mix(in srgb, var(--color-primary) 35%, transparent);
-                opacity: 0.65;
-            }
-            41.5% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 18px color-mix(in srgb, var(--color-primary) 65%, transparent);
-                opacity: 1;
-            }
-
-            /* 75% to 88%: Slow rare drift to cyan/blue and back */
-            75% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 18px color-mix(in srgb, var(--color-primary) 65%, transparent);
-                opacity: 1;
-            }
-            82% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 15%, var(--color-secondary) 80%, transparent 100%);
-                box-shadow: 0 0 24px color-mix(in srgb, var(--color-primary) 65%, transparent), 0 0 35px color-mix(in srgb, var(--color-secondary) 50%, transparent);
-                opacity: 1;
-            }
-            88% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 18px color-mix(in srgb, var(--color-primary) 65%, transparent);
-                opacity: 1;
-            }
-
-            /* 90%: a quick micro-flicker while returning to purple */
-            90% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 5px color-mix(in srgb, var(--color-primary) 20%, transparent);
-                opacity: 0.5;
-            }
-            90.4% {
-                background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%);
-                box-shadow: 0 0 18px color-mix(in srgb, var(--color-primary) 65%, transparent);
-                opacity: 1;
-            }
+            background: var(--color-primary);
         }
     </style>
 </head>

@@ -70,12 +70,6 @@ style.textContent = `
     transition-duration: 0s !important;
     transition-delay: 0s !important;
   }
-  .status-lamp.is-on {
-    animation: none !important;
-    opacity: 1 !important;
-    background: linear-gradient(90deg, transparent 0%, var(--color-primary) 30%, var(--color-primary-dim) 70%, transparent 100%) !important;
-    box-shadow: 0 0 18px color-mix(in srgb, var(--color-primary) 65%, transparent), 0 0 28px color-mix(in srgb, var(--color-primary-dim) 35%, transparent) !important;
-  }
 `;
 document.head.appendChild(style);
 

@@ -355,11 +355,6 @@ button:disabled { cursor: not-allowed; }
 :root:not([data-theme="zapret"]) .card-active { box-shadow: none; }
 :root:not([data-theme="zapret"]) .toggle-thumb,
 :root:not([data-theme="zapret"]) #nav-indicator { box-shadow: none; }
-:root:not([data-theme="zapret"]) .status-lamp.is-on {
-  animation: none;
-  background: var(--color-primary);
-  box-shadow: none;
-}
 :root[data-theme="light"] .nav-inactive { color: var(--color-on-surface-variant) !important; }
 :root[data-theme="light"] [class*="text-primary/"] { color: var(--color-primary); }
 :root[data-theme="light"] [class*="text-secondary/"] { color: var(--color-secondary); }
@@ -407,7 +402,6 @@ input, textarea { caret-color: var(--color-primary); }
 .preview-button { height: 15px; width: 80%; background: var(--preview-accent); border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
-  .status-lamp.is-on { animation: none; background: var(--color-primary); }
 }
 
 @font-face {
