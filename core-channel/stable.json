@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "channel": "stable",
   "provider": "flowseal",
-  "version": "1.10.4",
+  "version": "2.0.0",
   "artifacts": [
     {
-      "url": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/1.10.4/zapret-discord-youtube-1.10.4.zip",
+      "url": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/2.0.0/zapret-discord-youtube-2.0.0.zip",
       "checksum": {
         "algorithm": "sha256",
-        "value": "291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34"
+        "value": "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70"
       }
     }
   ]
