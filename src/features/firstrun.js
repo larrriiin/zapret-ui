@@ -1,5 +1,6 @@
 import { $, invoke, listen, getCurrentWindow } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
+import { coreUiRequirementError } from '../lib/core-update-errors.js';
 import { state } from '../lib/state.js';
 import { loadStrategies, loadCachedTestResults, setStrategyValue } from './strategies.js';
 import { pollStatus } from './status.js';
@@ -20,7 +21,9 @@ let prepared = false, best = null, connected = false, rerun = false, deleteLists
 let appearanceHome, appearance, resolveSetup, previousFocus, transition, setStepProgress;
 
 function errorMessage(error) {
-  $('setup-error').textContent = moduleError(error);
+  const requirement = coreUiRequirementError(error);
+  $('setup-error-message').textContent = requirement || moduleError(error);
+  $('setup-ui-releases').hidden = !requirement;
   $('setup-error').hidden = false;
 }
 function controls() {

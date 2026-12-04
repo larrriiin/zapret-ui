@@ -1,5 +1,6 @@
 import { $, invoke, listen, getUpdater } from '../lib/core.js';
 import { t, onLangChange } from '../lib/i18n.js';
+import { coreUiRequirementError, coreUiRequirementMessage } from '../lib/core-update-errors.js';
 import { state } from '../lib/state.js';
 import {
   beginRestart,
@@ -22,18 +23,21 @@ let latestUpdateData = null;
 let updatesInitialized = false;
 
 export function coreCurrentVersionLabel(core, translate = t) {
-  if (core.status === 'not_installed') return translate('core_not_installed');
+  if (core.status === 'not_installed' || (core.status === 'requires_ui_update' && !core.current)) {
+    return translate('core_not_installed');
+  }
   return core.current ? `v${core.current}` : translate('core_version_unknown');
 }
 
 export function shouldSurfaceUpdateCheckFailure({
   hasUIUpdate,
   hasCoreUpdate,
+  coreRequiresUiUpdate = false,
   hasTelegramUpdate,
   uiFailed,
   coreFailed,
 }) {
-  return !hasUIUpdate && !hasCoreUpdate && !hasTelegramUpdate && (uiFailed || coreFailed);
+  return !hasUIUpdate && !hasCoreUpdate && !coreRequiresUiUpdate && !hasTelegramUpdate && (uiFailed || coreFailed);
 }
 
 async function withTimeout(promise, timeoutMs) {
@@ -144,6 +148,16 @@ async function downloadAndInstallCoreUpdate(useProxy = false, customProxy = null
     if (restartOverlayVisible) endRestart();
     restartOverlayVisible = false;
     if (closeBtn) closeBtn.disabled = false;
+    const requirement = coreUiRequirementError(err);
+    if (requirement) {
+      if (modalTitle) modalTitle.textContent = t('core_update_requires_ui');
+      if (modalPhase) modalPhase.textContent = requirement;
+      else showAlert(requirement, t('core_update_requires_ui'));
+      if (updateBtn) updateBtn.hidden = true;
+      const releaseLink = $('modal-core-ui-releases');
+      if (releaseLink && !$('modal-update-ui-btn')) releaseLink.hidden = false;
+      throw err;
+    }
     if (updateBtn) updateBtn.disabled = false;
     console.error('Core update failed:', err);
     showProxyFallbackModal(err, 
@@ -254,12 +268,14 @@ function showDualUpdateModal(data, manual = false) {
   const coreStatusLabels = {
     update_available: t('update_available_short'),
     not_installed: t('core_not_installed'),
+    requires_ui_update: t('core_update_requires_ui'),
     up_to_date: t('up_to_date'),
     ahead: t('core_update_ahead'),
     unknown: t('core_update_unknown'),
   };
   const coreStatus = `<span class="${data.core.available ? 'text-secondary' : 'text-on-surface-variant/70'} text-[10px] font-bold uppercase">${coreStatusLabels[data.core.status] || t('core_update_unknown')}</span>`;
   const coreCurrentVersion = coreCurrentVersionLabel(data.core);
+  const coreRequiresUi = data.core.status === 'requires_ui_update';
 
   modal.innerHTML = `
     <div class="ui-dialog-surface max-w-lg w-full animate-scale-in">
@@ -290,12 +306,14 @@ function showDualUpdateModal(data, manual = false) {
               <span class="text-[10px] font-bold text-secondary/70 uppercase tracking-wider mb-1">${t('zapret_core')} · ${t('core_stable_channel')}</span>
               <div class="flex items-center gap-2">
                 <span class="text-sm font-bold text-on-surface">${coreCurrentVersion}</span>
-                ${data.core.available ? `<span class="material-symbols-outlined text-xs text-on-surface-variant/40">arrow_forward</span> <span class="text-sm font-bold text-secondary">${data.core.latest === 'Error' ? t('error') : 'v' + data.core.latest}</span>` : ''}
+                ${data.core.available || coreRequiresUi ? '<span class="material-symbols-outlined text-xs text-on-surface-variant/40">arrow_forward</span> <span id="modal-core-candidate" class="text-sm font-bold text-secondary"></span>' : ''}
               </div>
+              ${coreRequiresUi ? '<p id="modal-core-requirement" class="mt-1 text-xs text-on-surface-variant"></p>' : ''}
             </div>
             <div class="flex flex-col items-end gap-3">
               ${coreStatus}
               ${(data.core.status === 'update_available' || data.core.status === 'not_installed') ? `<button id="modal-update-core-btn" class="ui-button ui-button-accent ui-button-sm">${t('update_now')}</button>` : ''}
+              <a id="modal-core-ui-releases" class="ui-button ui-button-sm" href="https://github.com/larrriiin/zapret-ui/releases/latest" target="_blank" rel="noopener noreferrer" ${coreRequiresUi && !data.ui.available ? '' : 'hidden'}>${t('core_update_ui_download')}</a>
             </div>
           </div>
         </div>
@@ -306,6 +324,10 @@ function showDualUpdateModal(data, manual = false) {
       </div>
     </div>
   `;
+  const coreCandidate = modal.querySelector('#modal-core-candidate');
+  if (coreCandidate) coreCandidate.textContent = data.core.latest === 'Error' ? t('error') : `v${data.core.latest}`;
+  const coreRequirement = modal.querySelector('#modal-core-requirement');
+  if (coreRequirement) coreRequirement.textContent = coreUiRequirementMessage(data.core.minUiVersion);
   currentUpdateObject = data.ui.updateObj;
   document.body.appendChild(modal);
   mountTelegramUpdate(modal, data.telegram);
@@ -354,13 +376,14 @@ async function collectUpdateInfo(useProxy, customProxy) {
   const hasUIUpdate = Boolean(uiUpdate);
   const hasCoreUpdate = coreInfo.status === 'update_available' || coreInfo.status === 'not_installed';
   if (shouldSurfaceUpdateCheckFailure({ hasUIUpdate, hasCoreUpdate, hasTelegramUpdate: Boolean(telegram?.available),
+    coreRequiresUiUpdate: coreInfo.status === 'requires_ui_update',
     uiFailed: uiResult.status === 'rejected', coreFailed: coreResult.status === 'rejected' })) {
     throw uiResult.reason || coreResult.reason;
   }
   return {
     ui: { available: hasUIUpdate, current: uiLocalVersion, latest: hasUIUpdate ? uiUpdate.version : uiLocalVersion, updateObj: uiUpdate, error: uiResult.status === 'rejected' },
     // A missing core is actionable in the manual dialog, but isn't an update notification.
-    core: { available: hasCoreUpdate, current: coreInfo.currentVersion || null, latest: coreInfo.stableVersion, status: coreInfo.status, error: coreInfo.status === 'unknown' || coreInfo.status === 'not_installed' },
+    core: { available: hasCoreUpdate, current: coreInfo.currentVersion || null, latest: coreInfo.stableVersion, minUiVersion: coreInfo.minUiVersion, status: coreInfo.status, error: coreInfo.status === 'unknown' || coreInfo.status === 'not_installed' },
     telegram,
   };
 }
@@ -438,6 +461,7 @@ function initLegacyUpdateNowButton() {
     statusEl.classList.remove('hidden');
     statusEl.className = 'mt-4 text-sm text-secondary';
     updateNowBtn.disabled = true;
+    let unlisten;
 
     try {
       const progressContainer = $('update-status-container');
@@ -448,7 +472,7 @@ function initLegacyUpdateNowButton() {
         statusEl.textContent = t('downloading_installing');
       }
 
-      const unlisten = await listen('download-progress', (event) => {
+      unlisten = await listen('download-progress', (event) => {
         const pct = event.payload;
         if (progressBar) progressBar.style.width = pct + '%';
         if (progressText) progressText.textContent = pct + '%';
@@ -456,7 +480,6 @@ function initLegacyUpdateNowButton() {
       });
 
       await invoke('download_and_install_update', { useProxy: false, customProxy: null });
-      if (unlisten) unlisten();
       if (progressBar) progressBar.style.width = '100%';
       if (progressText) progressText.textContent = '100%';
       statusEl.className = 'text-xs text-secondary font-mono mb-3 text-center';
@@ -470,15 +493,19 @@ function initLegacyUpdateNowButton() {
       updateNowBtn.disabled = false;
       updateNowBtn.onclick = () => location.reload();
     } catch (err) {
-      statusEl.textContent = `${t('error')}: ${err}`;
+      const requirement = coreUiRequirementError(err);
+      statusEl.textContent = requirement || `${t('error')}: ${err}`;
       statusEl.className = 'mt-4 text-sm text-error-dim';
       updateNowBtn.disabled = false;
+      if (requirement) return;
 
       showProxyFallbackModal(err, 
         () => downloadAndInstallCoreUpdate(true),
         (proxy) => downloadAndInstallCoreUpdate(true, proxy),
         () => downloadAndInstallCoreUpdate(false)
       );
+    } finally {
+      unlisten?.();
     }
   });
 }

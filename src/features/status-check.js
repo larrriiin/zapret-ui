@@ -95,7 +95,7 @@ function renderStatusReport(report) {
     makeStatusRow({ icon: 'route', labelKey: 'system_status_strategy', value: report.strategy ? 'selected' : 'unknown', detail: report.strategy || t('system_strategy_unknown') }),
     makeStatusRow({ icon: 'settings_ethernet', labelKey: 'system_status_zapret', value: report.zapret_service }),
     makeStatusRow({ icon: 'security', labelKey: 'system_status_windivert', value: report.windivert_service }),
-    makeStatusRow({ icon: 'memory', labelKey: 'system_status_bypass', value: report.bypass_process, detail: 'winws.exe' }),
+    makeStatusRow({ icon: 'memory', labelKey: 'system_status_bypass', value: report.bypass_process, detail: report.bypass_executable }),
   );
 }
 

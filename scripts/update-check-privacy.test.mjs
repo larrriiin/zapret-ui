@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { coreUiRequirementError } from '../src/lib/core-update-errors.js';
 
 import {
   checkForUpdates,
@@ -35,6 +36,21 @@ test('a failed endpoint is surfaced when Telegram is installed but has no update
     uiFailed: false,
     coreFailed: true,
   }), false);
+});
+
+test('a core compatibility requirement is shown even if the UI updater is unavailable', () => {
+  assert.equal(shouldSurfaceUpdateCheckFailure({
+    hasUIUpdate: false,
+    hasCoreUpdate: false,
+    hasTelegramUpdate: false,
+    coreRequiresUiUpdate: true,
+    uiFailed: true,
+    coreFailed: false,
+  }), false);
+  assert.equal(coreCurrentVersionLabel({ status: 'requires_ui_update', current: '1.10.4' }), 'v1.10.4');
+  assert.equal(coreCurrentVersionLabel({ status: 'requires_ui_update', current: null }, key => key), 'core_not_installed');
+  assert.match(coreUiRequirementError(new Error('core_requires_ui_update:26.12.1')), /26\.12\.1/);
+  assert.equal(coreUiRequirementError('networking failed'), null);
 });
 
 test('background update checks never resolve or use the built-in proxy', async () => {

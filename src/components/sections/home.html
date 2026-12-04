@@ -165,11 +165,17 @@
         </summary>
 
         <div class="px-6 pb-6 pt-1 border-t border-outline-variant/10">
+            <section id="youtube-ws-settings" class="py-4 border-b border-outline-variant/10" hidden>
+                <h3 id="youtube-ws-title" class="font-headline text-sm font-bold text-on-surface">YouTube WS</h3>
+                <p id="youtube-ws-description" class="mt-1 text-xs text-on-surface-variant" data-i18n="youtube_ws_description"></p>
+                <div id="youtube-ws-modes" class="ui-tab-group mt-3 overflow-x-auto" role="group" aria-labelledby="youtube-ws-title" aria-describedby="youtube-ws-description"></div>
+                <p id="youtube-ws-status" class="mt-2 text-xs text-error" role="status" hidden></p>
+            </section>
             <div class="py-4 border-b border-outline-variant/10">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div class="min-w-0">
                         <h3 class="font-headline text-sm font-bold text-on-surface" data-i18n="custom_strategies_title">Пользовательские стратегии</h3>
-                        <p class="mt-1 max-w-2xl text-xs leading-relaxed text-on-surface-variant/80" data-i18n="custom_strategies_desc">Импортируйте BAT-стратегию — приложение возьмёт только параметры winws.exe. Стратегия появится в общем списке и сохранится после обновления ядра</p>
+                        <p class="mt-1 max-w-2xl text-xs leading-relaxed text-on-surface-variant/80" data-i18n="custom_strategies_desc"></p>
                     </div>
                     <button id="custom-strategy-import-btn" type="button"
                         class="ui-button shrink-0 self-start sm:self-auto">

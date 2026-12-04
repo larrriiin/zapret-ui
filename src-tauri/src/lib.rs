@@ -159,6 +159,24 @@ fn restart_context(
     )))
 }
 
+fn strategy_after_engine_change(
+    provider: &dyn core::CoreProvider,
+    previous_strategy: &str,
+) -> Result<String, String> {
+    let strategies = provider.strategies()?;
+    strategies
+        .iter()
+        .find(|strategy| strategy.eq_ignore_ascii_case(previous_strategy))
+        .or_else(|| {
+            strategies
+                .iter()
+                .find(|strategy| strategy.eq_ignore_ascii_case("general"))
+        })
+        .or_else(|| strategies.first())
+        .cloned()
+        .ok_or_else(|| "No compatible strategy in the selected core".into())
+}
+
 #[derive(serde::Serialize)]
 struct FiltersStatus {
     /// "disabled" | "all" | "tcp" | "udp"
@@ -167,6 +185,7 @@ struct FiltersStatus {
     game_udp_range: String,
     /// "none" | "any" | "loaded"
     ipset: String,
+    youtube_ws: Option<core::YouTubeWsStatus>,
 }
 
 #[derive(serde::Serialize)]
@@ -176,6 +195,7 @@ struct SystemStatusReport {
     zapret_service: &'static str,
     windivert_service: &'static str,
     bypass_process: &'static str,
+    bypass_executable: Option<String>,
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -737,11 +757,10 @@ fn get_local_version_cmd() -> String {
     get_local_version()
 }
 
-#[tauri::command]
-async fn get_remote_core_version(
+fn core_update_client(
     use_proxy: Option<bool>,
     custom_proxy: Option<String>,
-) -> Result<String, String> {
+) -> Result<reqwest::Client, String> {
     let mut client_builder = reqwest::Client::builder();
 
     let use_proxy = use_proxy.unwrap_or(false);
@@ -755,15 +774,30 @@ async fn get_remote_core_version(
         }
     }
 
-    let client = client_builder.build().map_err(|e| e.to_string())?;
+    client_builder.build().map_err(|e| e.to_string())
+}
 
-    Ok(resolve_stable(
+async fn get_remote_core_release(
+    use_proxy: Option<bool>,
+    custom_proxy: Option<String>,
+) -> Result<core::CoreRelease, String> {
+    let client = core_update_client(use_proxy, custom_proxy)?;
+    resolve_stable(
         &client,
         core_manager().provider().provider_name(),
         GITHUB_USER_AGENT,
     )
-    .await?
-    .version)
+    .await
+}
+
+#[tauri::command]
+async fn get_remote_core_version(
+    use_proxy: Option<bool>,
+    custom_proxy: Option<String>,
+) -> Result<String, String> {
+    get_remote_core_release(use_proxy, custom_proxy)
+        .await
+        .map(|release| release.version)
 }
 
 #[derive(serde::Serialize)]
@@ -773,29 +807,29 @@ struct CoreUpdateInfo {
     channel: String,
     current_version: Option<String>,
     stable_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_ui_version: Option<String>,
     status: CoreUpdateStatus,
     update_available: bool,
 }
 
 #[tauri::command]
 async fn get_core_update_info(
+    app: tauri::AppHandle,
     use_proxy: Option<bool>,
     custom_proxy: Option<String>,
 ) -> Result<CoreUpdateInfo, String> {
-    let stable = get_remote_core_version(use_proxy, custom_proxy).await?;
+    let release = get_remote_core_release(use_proxy, custom_proxy).await?;
     let manager = core_manager();
     let provider = manager.provider();
     let current = provider.is_installed().then(|| provider.local_version());
-    let status = current
-        .as_deref()
-        .map_or(CoreUpdateStatus::NotInstalled, |local| {
-            compare_versions(local, &stable)
-        });
+    let status = release.update_status(current.as_deref(), &app.package_info().version);
     Ok(CoreUpdateInfo {
-        provider: provider.provider_name().into(),
-        channel: "stable".into(),
+        provider: release.provider,
+        channel: release.channel,
         current_version: current,
-        stable_version: stable,
+        stable_version: release.version,
+        min_ui_version: release.min_ui_version.map(|version| version.to_string()),
         status,
         update_available: matches!(
             status,
@@ -909,11 +943,17 @@ fn is_winws_running() -> bool {
 
 fn probe_winws() -> std::io::Result<bool> {
     windows_processes::any_process(|entry| {
-        let image = entry.szExeFile.split(|&unit| unit == 0).next().unwrap_or_default();
-        image.len() == b"winws.exe".len()
-            && image.iter().zip(b"winws.exe").all(|(&actual, &expected)| {
-                u8::try_from(actual).is_ok_and(|byte| byte.eq_ignore_ascii_case(&expected))
-            })
+        let image = entry
+            .szExeFile
+            .split(|&unit| unit == 0)
+            .next()
+            .unwrap_or_default();
+        ["winws.exe", "winws2.exe"].iter().any(|name| {
+            image.len() == name.len()
+                && image.iter().zip(name.bytes()).all(|(&actual, expected)| {
+                    u8::try_from(actual).is_ok_and(|byte| byte.eq_ignore_ascii_case(&expected))
+                })
+        })
     })
 }
 
@@ -960,7 +1000,7 @@ fn check_status_full(state: State<'_, AppState>) -> Result<SystemStatusReport, S
     // 3. Check WinDivert service
     let windivert_service = windows_services::status_label("WinDivert");
 
-    // 4. Check bypass (winws.exe)
+    // Both engine generations can be running on existing installations.
     let bypass_process = match probe_winws() {
         Ok(true) => "running",
         Ok(false) => "stopped",
@@ -973,6 +1013,11 @@ fn check_status_full(state: State<'_, AppState>) -> Result<SystemStatusReport, S
         zapret_service,
         windivert_service,
         bypass_process,
+        bypass_executable: core_manager()
+            .provider()
+            .winws_executable()
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
     })
 }
 
@@ -1193,13 +1238,14 @@ fn refresh_traffic_filter(state: State<'_, AppState>) {
 }
 
 fn read_running_winws_args() -> Option<String> {
-    let path = find_binaries_dir()
-        .join("bin/winws.exe")
+    let path = core_manager()
+        .provider()
+        .winws_executable()
         .canonicalize()
         .ok()
         .map(strip_verbatim_prefix)?;
     let output = Command::new(powershell_path())
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); $items = @(Get-CimInstance Win32_Process -OperationTimeoutSec 2 -Filter \"Name = 'winws.exe'\" | Where-Object { $_.ExecutablePath -and [IO.Path]::GetFullPath($_.ExecutablePath) -ieq $env:ZAPRET_WINWS_PATH }); if ($items.Count -eq 1 -and $items[0].CommandLine) { [Console]::Out.Write($items[0].CommandLine) }"])
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); $name = [IO.Path]::GetFileName($env:ZAPRET_WINWS_PATH); $items = @(Get-CimInstance Win32_Process -OperationTimeoutSec 2 -Filter \"Name = '$name'\" | Where-Object { $_.ExecutablePath -and [IO.Path]::GetFullPath($_.ExecutablePath) -ieq $env:ZAPRET_WINWS_PATH }); if ($items.Count -eq 1 -and $items[0].CommandLine) { [Console]::Out.Write($items[0].CommandLine) }"])
         .env("ZAPRET_WINWS_PATH",path)
         .creation_flags(CREATE_NO_WINDOW).output().ok()?;
     if !output.status.success() {
@@ -1411,7 +1457,14 @@ fn get_filters_status() -> FiltersStatus {
         game_tcp_range: game_settings.tcp_range,
         game_udp_range: game_settings.udp_range,
         ipset,
+        youtube_ws: core_manager_at(&dir).provider().youtube_ws_status(),
     }
+}
+
+#[tauri::command]
+fn set_youtube_ws(mode: String) -> Result<(), String> {
+    let _operation = CoreOperationGuard::acquire()?;
+    core_manager().provider().set_youtube_ws_mode(&mode)
 }
 
 #[tauri::command]
@@ -1660,21 +1713,28 @@ fn start_zapret(
     ensure_strategy_user_lists(&dir)?;
 
     let launch_args = parse_strategy_args(&strategy)?;
+    let executable = core_manager_at(&dir).provider().winws_executable();
+    let zapret2 = executable
+        .file_name()
+        .is_some_and(|name| name == "winws2.exe");
 
     if mode == "service" {
-        let args = launch_args.clone();
+        let args = if zapret2 {
+            format!("--chdir {launch_args}")
+        } else {
+            launch_args.clone()
+        };
 
         // Canonicalize winws.exe before writing it into the service binPath in
         // the registry. That way the service points at the *real* executable
         // under `binaries/bin/`, not at a symlink that could later be
         // redirected to an attacker-controlled binary.
-        let bin_path_raw = core_manager_at(&dir).provider().winws_executable();
-        let bin_path = std::fs::canonicalize(&bin_path_raw)
+        let bin_path = std::fs::canonicalize(&executable)
             .map(strip_verbatim_prefix)
-            .map_err(|e| format!("Failed to resolve {}: {}", bin_path_raw.display(), e))?;
+            .map_err(|e| format!("Failed to resolve {}: {}", executable.display(), e))?;
         if !bin_path.starts_with(&dir) {
             return Err(format!(
-                "winws.exe resolves outside binaries dir: {}",
+                "Zapret executable resolves outside binaries dir: {}",
                 bin_path.display()
             ));
         }
@@ -1707,7 +1767,7 @@ New-Service -Name zapret `
     -BinaryPathName $binPath `
     -StartupType Automatic `
     -DisplayName 'zapret' `
-    -Description 'Zapret DPI bypass software' | Out-Null
+    -Description 'Zapret DPI bypass software' -ErrorAction Stop | Out-Null
 try {{
     Start-Service -Name zapret -ErrorAction Stop
 }} catch {{
@@ -1747,23 +1807,34 @@ try {{
             }
         }
     } else {
-        let bin_path = core_manager_at(&dir).provider().winws_executable();
-        if !bin_path.exists() {
-            return Err("winws.exe not found".to_string());
+        if !executable.is_file() {
+            return Err(format!(
+                "Zapret executable not found: {}",
+                executable.display()
+            ));
         }
 
         let args = split_arguments(&launch_args);
 
-        let mut cmd = Command::new(&bin_path);
+        let mut cmd = Command::new(&executable);
         cmd.args(&args);
+        if zapret2 {
+            cmd.current_dir(dir.join("bin"));
+        }
         cmd.stdout(std::process::Stdio::null());
         cmd.stderr(std::process::Stdio::null());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let child = cmd
+        let mut child = cmd
             .spawn()
-            .map_err(|e| format!("Не удалось запустить winws.exe напрямую: {}", e))?;
+            .map_err(|e| format!("Cannot start {}: {e}", executable.display()))?;
+        if zapret2 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                return Err(format!("winws2.exe exited during startup: {status}"));
+            }
+        }
 
         *state.temp_process_child.lock_unpoisoned() = Some(child);
     }
@@ -2384,16 +2455,43 @@ async fn download_and_install_update(
     custom_proxy: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<CoreUpdateResult, String> {
+    let _operation_guard = CoreOperationGuard::acquire()?;
+    let client = core_update_client(use_proxy, custom_proxy)?;
+    let dir = find_binaries_dir();
+    let manager = core_manager_at(&dir);
+    let provider = manager.provider();
+    // Check the signed requirement before writing anything or changing the running service.
+    // Keep using this release and client for every mirror attempt.
+    let release = resolve_stable(&client, provider.provider_name(), GITHUB_USER_AGENT).await?;
+    release.ensure_ui_compatible(&app.package_info().version)?;
+    let latest_version = release.version.clone();
+
     if read_zapret_status(state.inner()).running {
         privileges::require("core")?;
     }
-    let _operation_guard = CoreOperationGuard::acquire()?;
-    let dir = find_binaries_dir();
     privileges::writable(&dir)?;
     if let Some(parent) = dir.parent() { privileges::writable(parent)?; }
     let installation = CoreInstallation::new(&dir)?;
-    let manager = core_manager_at(&dir);
-    installation.prepare(manager.provider())?;
+    installation.prepare(provider)?;
+    if provider.is_installed() {
+        match compare_versions(&provider.local_version(), &latest_version) {
+            CoreUpdateStatus::Ahead | CoreUpdateStatus::Unknown => {
+                return Err(
+                    "The installed core cannot be safely updated to this stable release".into(),
+                )
+            }
+            CoreUpdateStatus::UpToDate => {
+                return Ok(CoreUpdateResult {
+                    status: "up_to_date",
+                    restart_attempted: false,
+                    restarted: false,
+                    ipset_updated: false,
+                    warnings: Vec::new(),
+                })
+            }
+            _ => {}
+        }
+    }
     let temp_parent = std::env::temp_dir();
     let temp_dir = temp_parent.join(format!(
         ".zapret-ui-core-download-{}-{}",
@@ -2414,46 +2512,6 @@ async fn download_and_install_update(
 
     window.emit("download-progress", 5).ok();
 
-    // Prepare proxy client
-    let mut client_builder = reqwest::Client::builder();
-    let use_proxy = use_proxy.unwrap_or(false);
-    if use_proxy {
-        let proxy_url =
-            custom_proxy.or_else(|| option_env!("ZAPRET_UPDATE_PROXY").map(|s| s.to_string()));
-        if let Some(proxy_url) = proxy_url {
-            if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
-                client_builder = client_builder.proxy(proxy);
-            }
-        }
-    }
-    let client = client_builder
-        .build()
-        .map_err(|e| format!("Failed to build http client: {}", e))?;
-
-    // Resolve the managed channel once; the same immutable release metadata is
-    // then used for every mirror attempt in this operation.
-    let provider = manager.provider();
-    let release = resolve_stable(&client, provider.provider_name(), GITHUB_USER_AGENT).await?;
-    let latest_version = release.version.clone();
-    if provider.is_installed() {
-        match compare_versions(&provider.local_version(), &latest_version) {
-            CoreUpdateStatus::Ahead | CoreUpdateStatus::Unknown => {
-                return Err(
-                    "The installed core cannot be safely updated to this stable release".into(),
-                )
-            }
-            CoreUpdateStatus::UpToDate => {
-                return Ok(CoreUpdateResult {
-                    status: "up_to_date",
-                    restart_attempted: false,
-                    restarted: false,
-                    ipset_updated: false,
-                    warnings: Vec::new(),
-                })
-            }
-            _ => {}
-        }
-    }
     window.emit("download-progress", 10).ok();
     let zip_path = temp_dir.join("update.zip");
     use futures_util::StreamExt;
@@ -2561,6 +2619,11 @@ async fn download_and_install_update(
     // before stopping anything managed by the application.
     let restart = restart_context(read_zapret_status(state.inner()), "update")?;
     let should_restart = restart.is_some();
+    let engine_changed = manager.provider().winws_executable().file_name()
+        != core_manager_at(&staging)
+            .provider()
+            .winws_executable()
+            .file_name();
     let filters_status = get_filters_status();
     let traffic_monitor_was_running = state.traffic_monitor.is_running();
     if traffic_monitor_was_running {
@@ -2621,9 +2684,35 @@ async fn download_and_install_update(
         window.emit("core-update-phase", "restarting").ok();
     }
     let restart_result = restart.map(|(strategy, mode)| {
-        start_zapret(app.clone(), strategy, mode, state.clone())
-            .map(|_| ())
-            .map_err(|e| format!("Cannot restart zapret after core update: {e}"))
+        let changed = engine_changed && operation.is_ok();
+        let result = (|| {
+            let selected = if changed {
+                strategy_after_engine_change(manager.provider(), &strategy)?
+            } else {
+                strategy.clone()
+            };
+            start_zapret(app.clone(), selected.clone(), mode.clone(), state.clone())?;
+            if !selected.eq_ignore_ascii_case(&strategy) {
+                warnings.push(format!("Strategy {strategy} is unavailable on the new core. Restarted using {selected}."));
+            }
+            Ok::<_, String>(())
+        })();
+        let Err(error) = result else { return Ok(()); };
+        let message = format!("Cannot restart zapret after core update: {error}");
+        if !changed || !installation.state().rollback_available {
+            return Err(message);
+        }
+        let previous = core_manager_at(dir.with_file_name("binaries.previous"));
+        let restore = stop_zapret(state.clone()).and_then(|_| {
+            installation.rollback(manager.provider(), previous.provider()).map(|_| ())
+        });
+        operation = match restore {
+            Ok(()) => Err(format!("{message}; previous core restored")),
+            Err(error) => Err(format!("{message}; automatic rollback failed: {error}")),
+        };
+        *FAKES_STATUS.lock_unpoisoned() = None;
+        start_zapret(app.clone(), strategy, mode, state.clone()).map(|_| ())
+            .map_err(|e| format!("Cannot restart zapret after automatic rollback: {e}"))
     });
     if traffic_monitor_was_running {
         if let Err(monitor_error) = start_traffic_monitor(app.clone(), state.clone()) {
@@ -2921,6 +3010,9 @@ fn rollback_core_update(
     installation.prepare(active_manager.provider())?;
     let filters = get_filters_status();
     let restart = restart_context(read_zapret_status(state.inner()), "rollback")?;
+    let previous_manager = core_manager_at(&previous_dir);
+    let engine_changed = active_manager.provider().winws_executable().file_name()
+        != previous_manager.provider().winws_executable().file_name();
     let traffic_monitor_was_running = state.traffic_monitor.is_running();
     if traffic_monitor_was_running {
         state
@@ -2937,10 +3029,8 @@ fn rollback_core_update(
     }
 
     let operation = (|| {
-        let result = installation.rollback(
-            active_manager.provider(),
-            core_manager_at(&previous_dir).provider(),
-        )?;
+        let result =
+            installation.rollback(active_manager.provider(), previous_manager.provider())?;
         if let Err(error) = set_game_filter(
             filters.game_filter,
             Some(filters.game_tcp_range),
@@ -2967,7 +3057,13 @@ fn rollback_core_update(
     *FAKES_STATUS.lock_unpoisoned() = None;
 
     let restart_result = restart.map(|(strategy, mode)| {
-        start_zapret(app.clone(), strategy, mode, state.clone())
+        let selected = if operation.is_ok() && engine_changed {
+            strategy_after_engine_change(active_manager.provider(), &strategy)
+        } else {
+            Ok(strategy)
+        };
+        selected
+            .and_then(|selected| start_zapret(app.clone(), selected, mode, state.clone()))
             .map_err(|e| format!("Cannot restart zapret after rollback attempt: {e}"))
     });
     let monitor_restart_result = traffic_monitor_was_running
@@ -4782,6 +4878,7 @@ pub fn run() {
             get_traffic_snapshot,
             get_filters_status,
             set_game_filter,
+            set_youtube_ws,
             set_ipset_filter,
             get_fakes_info,
             set_active_fake,

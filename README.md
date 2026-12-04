@@ -271,7 +271,7 @@ git push origin vX.Y.Z
 npm run promote-core-stable -- --version <FLOWSEAL_VERSION> --url <FLOWSEAL_ZIP_URL>
 ```
 
-Скрипт скачивает архив, рассчитывает SHA-256 и обновляет [`core-channel/stable.json`](core-channel/stable.json). После этого подпишите манифест командой `npm run sign-core-channel`; она использует `TAURI_SIGNING_PRIVATE_KEY` и `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Перед коммитом обязательно проверьте `stable.json` и `stable.json.sig`, выполните полный набор тестов и вручную проверьте установку, запуск, обновление и откат.
+Скрипт скачивает архив, рассчитывает SHA-256 и обновляет `core-channel/stable-zapret2.json` для Flowseal 2.x или `core-channel/stable.json` для 1.x. Подпишите полученный манифест командой `npm run tauri -- signer sign <путь-к-манифесту>`, затем проверьте установку, оба режима запуска, обновление и откат на Windows. [Порядок публикации](docs/core-release-channel.md)
 
 ### Структура проекта
 
@@ -530,7 +530,7 @@ To promote a tested Flowseal release to the stable core channel:
 npm run promote-core-stable -- --version <FLOWSEAL_VERSION> --url <FLOWSEAL_ZIP_URL>
 ```
 
-The script downloads the archive, calculates its SHA-256, and updates [`core-channel/stable.json`](core-channel/stable.json). Then sign it with `npm run sign-core-channel`, using `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Review both `stable.json` and `stable.json.sig`, run the complete test suite, and manually test installation, startup, update, and rollback before committing them.
+The script downloads the archive, calculates its SHA-256, and updates `core-channel/stable-zapret2.json` for Flowseal 2.x or `core-channel/stable.json` for 1.x. Sign the generated manifest with `npm run tauri -- signer sign <manifest-path>`, then verify installation, both launch modes, update, and rollback on Windows. [Promotion instructions](docs/core-release-channel.md)
 
 ### Project layout
 

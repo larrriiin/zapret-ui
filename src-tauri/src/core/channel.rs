@@ -8,9 +8,9 @@ use std::{cmp::Ordering, pin::Pin};
 use super::{Checksum, CoreArtifact, CoreRelease};
 
 const PRODUCTION_URL: &str =
+    "https://raw.githubusercontent.com/larrriiin/zapret-ui/main/core-channel/stable-zapret2.json";
+const LEGACY_URL: &str =
     "https://raw.githubusercontent.com/larrriiin/zapret-ui/main/core-channel/stable.json";
-const PRODUCTION_SIGNATURE_URL: &str =
-    "https://raw.githubusercontent.com/larrriiin/zapret-ui/main/core-channel/stable.json.sig";
 const CORE_CHANNEL_PUBLIC_KEY: &str = "RWSF180m7EnKBXIHk0nI+xssrK0ft4gpVAuq3H1BtC3ICzDhZV7pHFji";
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_SIGNATURE_BYTES: usize = 16 * 1024;
@@ -22,6 +22,7 @@ struct StableManifest {
     channel: String,
     provider: String,
     version: String,
+    min_ui_version: Option<String>,
     artifacts: Vec<ManifestArtifact>,
 }
 
@@ -61,6 +62,16 @@ impl StableManifest {
         if value.version.trim().is_empty() {
             return Err("channel version is empty".into());
         }
+        let min_ui_version = value
+            .min_ui_version
+            .as_deref()
+            .map(|version| {
+                semver::Version::parse(version)
+                    .ok()
+                    .filter(|version| version.pre.is_empty() && version.build.is_empty())
+                    .ok_or_else(|| "minUiVersion must be a stable x.y.z version".to_string())
+            })
+            .transpose()?;
         if value.artifacts.is_empty() {
             return Err("stable channel contains no artifacts".into());
         }
@@ -93,6 +104,7 @@ impl StableManifest {
             provider: value.provider,
             channel: value.channel,
             version: value.version,
+            min_ui_version,
             artifacts,
         })
     }
@@ -166,7 +178,7 @@ async fn download_limited(
     url: &str,
     user_agent: &str,
     limit: usize,
-) -> Result<Vec<u8>, String> {
+) -> Result<Option<Vec<u8>>, String> {
     let response = client
         .get(url)
         .header(CACHE_CONTROL, "no-cache")
@@ -174,13 +186,18 @@ async fn download_limited(
         .send()
         .await
         .map_err(|_| "channel request failed".to_string())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
     if !response.status().is_success() {
         return Err("channel returned an HTTP error".into());
     }
     if response.content_length().is_some_and(|n| n > limit as u64) {
         return Err("channel response is too large".into());
     }
-    collect_limited(Box::pin(response.bytes_stream()), limit).await
+    collect_limited(Box::pin(response.bytes_stream()), limit)
+        .await
+        .map(Some)
 }
 
 /// Resolves an authenticated remote channel. A failed request must remain an
@@ -192,17 +209,33 @@ pub async fn resolve_stable(
     user_agent: &str,
 ) -> Result<CoreRelease, String> {
     let manifest_url = channel_url();
-    let signature_url = if manifest_url == PRODUCTION_URL {
-        PRODUCTION_SIGNATURE_URL.to_string()
-    } else {
-        format!("{manifest_url}.sig")
-    };
-    let (manifest, signature) = futures_util::future::join(
-        download_limited(client, &manifest_url, user_agent, MAX_MANIFEST_BYTES),
-        download_limited(client, &signature_url, user_agent, MAX_SIGNATURE_BYTES),
+    let (manifest_url, manifest) =
+        match download_limited(client, &manifest_url, user_agent, MAX_MANIFEST_BYTES).await? {
+            Some(manifest) => (manifest_url, manifest),
+            None if manifest_url == PRODUCTION_URL => {
+                let manifest = download_limited(client, LEGACY_URL, user_agent, MAX_MANIFEST_BYTES)
+                    .await?
+                    .ok_or("Legacy core channel is missing")?;
+                (LEGACY_URL.to_owned(), manifest)
+            }
+            None => return Err("Core channel is missing".into()),
+        };
+    let signature = download_limited(
+        client,
+        &format!("{manifest_url}.sig"),
+        user_agent,
+        MAX_SIGNATURE_BYTES,
     )
-    .await;
-    resolve_remote_bytes(&manifest?, &signature?, provider)
+    .await?
+    .ok_or("Core channel signature is missing")?;
+    let release = resolve_remote_bytes(&manifest, &signature, provider)?;
+    let major = release.version.split('.').next();
+    if (manifest_url == PRODUCTION_URL && major != Some("2"))
+        || (manifest_url == LEGACY_URL && major != Some("1"))
+    {
+        return Err("Flowseal release is incompatible with its core channel".into());
+    }
+    Ok(release)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -210,9 +243,27 @@ pub async fn resolve_stable(
 pub enum CoreUpdateStatus {
     NotInstalled,
     UpdateAvailable,
+    RequiresUiUpdate,
     UpToDate,
     Ahead,
     Unknown,
+}
+
+impl CoreRelease {
+    pub fn update_status(&self, local: Option<&str>, ui: &semver::Version) -> CoreUpdateStatus {
+        let status = local.map_or(CoreUpdateStatus::NotInstalled, |version| {
+            compare_versions(version, &self.version)
+        });
+        if matches!(
+            status,
+            CoreUpdateStatus::NotInstalled | CoreUpdateStatus::UpdateAvailable
+        ) && self.required_ui_update(ui).is_some()
+        {
+            CoreUpdateStatus::RequiresUiUpdate
+        } else {
+            status
+        }
+    }
 }
 
 pub fn compare_versions(local: &str, stable: &str) -> CoreUpdateStatus {
@@ -249,7 +300,58 @@ mod tests {
     }
     #[test]
     fn valid_v1() {
-        StableManifest::parse_and_validate(&valid(), "flowseal").unwrap();
+        let release = StableManifest::parse_and_validate(&valid(), "flowseal").unwrap();
+        assert!(release.min_ui_version.is_none());
+        assert!(release
+            .ensure_ui_compatible(&semver::Version::new(1, 0, 0))
+            .is_ok());
+    }
+    #[test]
+    fn minimum_ui_version_applies_to_updates_and_first_install() {
+        let mut manifest: serde_json::Value = serde_json::from_slice(&valid()).unwrap();
+        manifest["minUiVersion"] = "26.12.1".into();
+        let release =
+            StableManifest::parse_and_validate(manifest.to_string().as_bytes(), "flowseal")
+                .unwrap();
+        for ui in ["26.11.3", "26.12.0", "26.12.1-rc.1"] {
+            let ui = semver::Version::parse(ui).unwrap();
+            assert_eq!(
+                release.update_status(None, &ui),
+                CoreUpdateStatus::RequiresUiUpdate
+            );
+            assert_eq!(
+                release.update_status(Some("1.2.2"), &ui),
+                CoreUpdateStatus::RequiresUiUpdate
+            );
+            assert_eq!(
+                release.update_status(Some("1.2.3"), &ui),
+                CoreUpdateStatus::UpToDate
+            );
+            assert_eq!(
+                release.ensure_ui_compatible(&ui).unwrap_err(),
+                "core_requires_ui_update:26.12.1"
+            );
+        }
+        for ui in ["26.12.1", "26.12.2", "27.1.1"] {
+            let ui = semver::Version::parse(ui).unwrap();
+            assert_eq!(
+                release.update_status(None, &ui),
+                CoreUpdateStatus::NotInstalled
+            );
+            assert_eq!(
+                release.update_status(Some("1.2.2"), &ui),
+                CoreUpdateStatus::UpdateAvailable
+            );
+            assert!(release.ensure_ui_compatible(&ui).is_ok());
+        }
+        for minimum in ["", "26.12", "26.12.1-rc.1", "26.12.1+build", "v26.12.1"] {
+            manifest["minUiVersion"] = minimum.into();
+            assert!(StableManifest::parse_and_validate(
+                manifest.to_string().as_bytes(),
+                "flowseal"
+            )
+            .is_err());
+        }
     }
     #[test]
     fn comparisons_normalize_zero_components() {

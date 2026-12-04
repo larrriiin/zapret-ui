@@ -3,6 +3,35 @@ import { state } from '../lib/state.js';
 import { restartServiceIfRunning } from '../lib/restart.js';
 import { t } from '../lib/i18n.js';
 
+let savingYouTubeWs = false;
+
+function updateYouTubeWs(settings) {
+  const section = $('youtube-ws-settings');
+  const group = $('youtube-ws-modes');
+  if (!section || !group) return;
+  section.hidden = !settings;
+  if (!settings) return;
+
+  const signature = JSON.stringify(settings.modes);
+  if (group.dataset.modes !== signature) {
+    group.dataset.modes = signature;
+    group.replaceChildren(...settings.modes.map((mode) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ui-tab shrink-0';
+      button.dataset.mode = mode;
+      if (mode === 'disabled') button.dataset.i18n = 'youtube_ws_disabled';
+      button.textContent = mode;
+      return button;
+    }));
+  }
+  for (const button of group.children) {
+    if (button.dataset.mode === 'disabled') button.textContent = t('youtube_ws_disabled');
+    button.disabled = savingYouTubeWs;
+    button.setAttribute('aria-pressed', String(button.dataset.mode === settings.mode));
+  }
+}
+
 function setCardActive(id, active) {
   const el = $(id);
   if (!el) return;
@@ -37,6 +66,7 @@ function setCardDisabled(id, disabled) {
 }
 
 export function updateFiltersUI(filters) {
+  updateYouTubeWs(filters.youtube_ws);
   const ipsetOn = filters.ipset !== 'none';
   setToggle('ipset-toggle', ipsetOn);
   setCardActive('ipset-loaded', filters.ipset === 'loaded');
@@ -98,6 +128,29 @@ export async function handleIPSetFilterChange(mode) {
 }
 
 export function initFilterButtons() {
+  $('youtube-ws-modes')?.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-mode]');
+    const settings = state.currentFilters?.youtube_ws;
+    if (!button || !settings || savingYouTubeWs || button.dataset.mode === settings.mode) return;
+
+    const status = $('youtube-ws-status');
+    status.hidden = true;
+    savingYouTubeWs = true;
+    updateYouTubeWs(settings);
+    try {
+      await invoke('set_youtube_ws', { mode: button.dataset.mode });
+      await pollFilters();
+      await restartServiceIfRunning();
+    } catch (error) {
+      console.error('Could not save YouTube WS mode:', error);
+      status.textContent = t('youtube_ws_save_failed');
+      status.hidden = false;
+    } finally {
+      savingYouTubeWs = false;
+      updateYouTubeWs(state.currentFilters?.youtube_ws);
+      if (document.activeElement === document.body && button.isConnected) button.focus();
+    }
+  });
   const portsModal = $('game-ports-modal');
   const portsOpen = $('game-ports-open');
   const portsStatus = $('game-ports-status');

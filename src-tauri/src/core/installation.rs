@@ -287,6 +287,12 @@ impl CoreInstallation {
             &destination,
         )?;
         let destination_bin = to.join("bin");
+        let settings_path = Path::new("utils").join(crate::providers::YOUTUBE_WS_SETTINGS_FILE);
+        let source = from.join(&settings_path);
+        if source.is_file() {
+            fs::copy(source, to.join(settings_path))
+                .map_err(|e| format!("Cannot preserve YouTube WS settings: {e}"))?;
+        }
         for name in ACTIVE_FAKE_FILES {
             let source = from.join("bin").join(name);
             if source.is_file() {
@@ -849,6 +855,88 @@ mod tests {
             fs::read_to_string(active.join("lists/list-general-user.txt")).unwrap(),
             "changed-after-update"
         );
+    }
+
+    #[test]
+    fn migration_between_engines_keeps_user_files_and_matching_strategies() {
+        let temp = Temp::new();
+        let active = temp.0.join("binaries");
+        let previous = temp.0.join("binaries.previous");
+        fixture(&active, "1.10.4");
+        let installation = CoreInstallation::new(&active).unwrap();
+        installation.prepare(provider(&active)).unwrap();
+        provider(&active)
+            .import_custom_strategy("legacy", "winws.exe --wf-tcp=80")
+            .unwrap();
+        fs::write(
+            active.join("lists/list-general-user.txt"),
+            "current.example",
+        )
+        .unwrap();
+
+        let staging = installation.create_staging().unwrap();
+        fixture(&staging, "2.0.0");
+        fs::rename(
+            staging.join("bin/winws.exe"),
+            staging.join("bin/winws2.exe"),
+        )
+        .unwrap();
+        fs::write(staging.join("general.bat"), "winws2.exe --wf-tcp-out=443").unwrap();
+        installation
+            .validate_and_manifest(&staging, "2.0.0", None, None, provider(&staging))
+            .unwrap();
+        installation.preserve_user_files(&active, &staging).unwrap();
+        installation.activate(&staging, provider(&active)).unwrap();
+
+        assert_eq!(
+            provider(&active).winws_executable().file_name().unwrap(),
+            "winws2.exe"
+        );
+        assert_eq!(provider(&active).strategies().unwrap(), ["general"]);
+        assert_eq!(
+            crate::strategy_after_engine_change(provider(&active), "legacy").unwrap(),
+            "general"
+        );
+        assert_eq!(
+            fs::read_to_string(active.join("lists/list-general-user.txt")).unwrap(),
+            "current.example"
+        );
+        provider(&active)
+            .import_custom_strategy("modern", "winws2.exe --wf-tcp-out=443")
+            .unwrap();
+        let youtube_ws = active
+            .join("utils")
+            .join(crate::providers::YOUTUBE_WS_SETTINGS_FILE);
+        fs::write(&youtube_ws, "mode=disabled").unwrap();
+
+        installation
+            .rollback(provider(&active), provider(&previous))
+            .unwrap();
+        assert_eq!(
+            provider(&active).winws_executable().file_name().unwrap(),
+            "winws.exe"
+        );
+        assert_eq!(
+            provider(&active).strategies().unwrap(),
+            ["general", "legacy"]
+        );
+        assert_eq!(
+            crate::strategy_after_engine_change(provider(&active), "modern").unwrap(),
+            "general"
+        );
+        assert!(active
+            .join(CUSTOM_STRATEGIES_DIR)
+            .join("modern.bat")
+            .is_file());
+
+        installation
+            .rollback(provider(&active), provider(&previous))
+            .unwrap();
+        assert_eq!(
+            provider(&active).strategies().unwrap(),
+            ["general", "modern"]
+        );
+        assert_eq!(fs::read_to_string(youtube_ws).unwrap(), "mode=disabled");
     }
 
     #[test]

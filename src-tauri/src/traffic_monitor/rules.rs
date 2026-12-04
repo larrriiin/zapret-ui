@@ -1,6 +1,10 @@
 use super::{split_command_line, IpSetMatcher, Protocol};
 use serde::Serialize;
-use std::{collections::HashSet, net::IpAddr, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+    path::Path,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,6 +266,42 @@ pub(super) struct ActiveZapretRules {
     known: bool,
     capture_unknown: bool,
 }
+
+fn expand_profile_templates(tokens: Vec<String>) -> (Vec<String>, bool) {
+    let mut expanded = Vec::new();
+    let mut templates = HashMap::<String, Vec<String>>::new();
+    let mut template: Option<(String, Vec<String>)> = None;
+    for token in tokens {
+        if let Some(name) = token.strip_prefix("--template=") {
+            if template.is_some() || name.is_empty() || templates.contains_key(name) {
+                return (expanded, false);
+            }
+            template = Some((name.to_owned(), Vec::new()));
+            continue;
+        }
+        if token == "--new" {
+            if let Some((name, profile)) = template.take() {
+                templates.insert(name, profile);
+                continue;
+            }
+        }
+        let destination = template
+            .as_mut()
+            .map_or(&mut expanded, |(_, profile)| profile);
+        if let Some(names) = token.strip_prefix("--import=") {
+            for name in names.split(',') {
+                let Some(profile) = templates.get(name) else {
+                    return (expanded, false);
+                };
+                destination.extend(profile.iter().cloned());
+            }
+        } else {
+            destination.push(token);
+        }
+    }
+    (expanded, template.is_none())
+}
+
 impl ActiveZapretRules {
     pub fn unknown(strategy: Option<String>) -> Self {
         Self {
@@ -278,10 +318,18 @@ impl ActiveZapretRules {
             ..Default::default()
         };
         let mut profile = Profile::default();
-        for token in split_command_line(args) {
-            if let Some(v) = token.strip_prefix("--wf-tcp=") {
+        let (tokens, supported) = expand_profile_templates(split_command_line(args));
+        rules.capture_unknown = !supported;
+        for token in tokens {
+            if let Some(v) = token
+                .strip_prefix("--wf-tcp=")
+                .or_else(|| token.strip_prefix("--wf-tcp-out="))
+            {
                 rules.tcp.add(v);
-            } else if let Some(v) = token.strip_prefix("--wf-udp=") {
+            } else if let Some(v) = token
+                .strip_prefix("--wf-udp=")
+                .or_else(|| token.strip_prefix("--wf-udp-out="))
+            {
                 rules.udp.add(v);
             } else if token == "--new" {
                 rules.profiles.push(profile);
@@ -314,6 +362,10 @@ impl ActiveZapretRules {
                 profile.auto = true;
             } else if let Some(v) = token.strip_prefix("--dpi-desync=") {
                 profile.action = v.split(',').any(|mode| mode != "none" && !mode.is_empty());
+            } else if token.starts_with("--lua-desync=") {
+                profile.action = true;
+            } else if token.starts_with("--wf-tcp-empty=") {
+                // Changes which ACKs are captured, not the configured port filter.
             } else if token.starts_with("--wf-") {
                 rules.capture_unknown = true;
             } else if token.starts_with("--filter-")
@@ -435,6 +487,54 @@ impl ActiveZapretRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zapret2_resolves_nested_templates_before_classifying_lua_profiles() {
+        let rules = ActiveZapretRules::from_winws_args(
+            "--wf-tcp-out=443 --wf-udp-out=443 --wf-tcp-empty=1 \
+             --template=ip --ipset-exclude=missing-test-file --new \
+             --template=sites --import=ip --hostlist-exclude-domains=excluded.example --new \
+             --name=Default --filter-tcp=443 --import=sites --lua-desync=example",
+            Some("general".into()),
+        );
+        assert_eq!(rules.profiles.len(), 1);
+        assert!(rules.profiles[0].action);
+        assert!(rules.profiles[0]
+            .excluded_hosts
+            .contains("excluded.example"));
+        assert!(!rules.capture_unknown);
+        assert_eq!(
+            rules
+                .classify(
+                    Protocol::Tcp,
+                    443,
+                    "192.0.2.1".parse().unwrap(),
+                    &Evidence::default()
+                )
+                .state,
+            ZapretState::Unknown
+        );
+        let supported = ActiveZapretRules::from_winws_args(
+            "--wf-tcp-out=443 --template=sites --hostlist-exclude-domains=excluded.example --new \
+             --filter-tcp=443 --import=sites --lua-desync=example",
+            Some("general".into()),
+        );
+        for (domain, status) in [
+            ("excluded.example", ZapretState::Excluded),
+            ("other.example", ZapretState::Expected),
+        ] {
+            let evidence = Evidence {
+                hostname: Some(domain.into()),
+                protocol: Some("tls"),
+            };
+            assert_eq!(
+                supported
+                    .classify(Protocol::Tcp, 443, "192.0.2.1".parse().unwrap(), &evidence)
+                    .state,
+                status
+            );
+        }
+    }
     fn classify(args: &str, host: Option<&str>, protocol: Option<&'static str>) -> Decision {
         let rules = ActiveZapretRules::from_winws_args(
             &format!("--wf-tcp=443 {args}"),

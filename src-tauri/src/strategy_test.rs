@@ -182,6 +182,7 @@ fn load_standard_targets(root: &Path) -> Vec<Target> {
 
 fn build_client(kind: ProbeKind, timeout: Duration) -> Result<Client, String> {
     let mut builder = Client::builder()
+        .no_proxy()
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(3))
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -341,7 +342,7 @@ fn start_strategy<'a>(
         .current_dir(working_directory)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| format!("Cannot start winws.exe: {e}"))?;
+        .map_err(|e| format!("Cannot start {}: {e}", executable.display()))?;
     *app.state::<AppState>().test_process_pid.lock_unpoisoned() = Some(child.id());
     Ok(RunningStrategy { child, app })
 }
@@ -589,6 +590,51 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn strategy_http_client_ignores_environment_proxy() {
+        const PROXY_TEST_CHILD: &str = "ZAPRET_STRATEGY_PROXY_TEST_CHILD";
+        if std::env::var_os(PROXY_TEST_CHILD).is_none() {
+            // Set proxy variables in a child so parallel tests keep their own environment.
+            let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "strategy_test::tests::strategy_http_client_ignores_environment_proxy",
+                ])
+                .env(PROXY_TEST_CHILD, "1")
+                .env("HTTP_PROXY", &proxy_url)
+                .env("http_proxy", &proxy_url)
+                .env_remove("NO_PROXY")
+                .env_remove("no_proxy")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+
+        tauri::async_runtime::block_on(async {
+            let origin = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", origin.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = origin.accept().await.unwrap();
+                stream.read(&mut [0; 1024]).await.unwrap();
+                stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            });
+            let client = build_client(ProbeKind::Http1, Duration::from_secs(2)).unwrap();
+            assert_eq!(client.get(url).send().await.unwrap().status(), 204);
+            server.await.unwrap();
+        });
+    }
 
     #[test]
     fn parses_configured_targets_and_rejects_unsafe_schemes() {

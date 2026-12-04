@@ -57,9 +57,17 @@ jobs:
           fi
 
           tag="$(jq -er '.tag_name | select(type == "string" and length > 0)' "$response")"
-          current_version="$(jq -er '.version' core-channel/stable.json)"
-          node scripts/flowseal-version.mjs "$tag" "$current_version" >> "$GITHUB_OUTPUT"
           version="$(node -e "import('./scripts/flowseal-version.mjs').then(({normalizeVersion}) => process.stdout.write(normalizeVersion(process.argv[1]) ?? ''))" "$tag")"
+          case "$version" in
+            1.*) manifest_path=core-channel/stable.json ;;
+            2.*) manifest_path=core-channel/stable-zapret2.json ;;
+            *) echo "::error::Unsupported Flowseal release tag: $tag"; exit 1 ;;
+          esac
+          current_version=0.0.0
+          if [ -f "$manifest_path" ]; then
+            current_version="$(jq -er '.version' "$manifest_path")"
+          fi
+          node scripts/flowseal-version.mjs "$tag" "$current_version" >> "$GITHUB_OUTPUT"
           expected="zapret-discord-youtube-${version}.zip"
           asset_count="$(jq --arg expected "$expected" '[.assets[]? | select(.name == $expected and (.browser_download_url | type == "string"))] | length' "$response")"
           if [ "$asset_count" != 1 ]; then
@@ -70,6 +78,7 @@ jobs:
             echo "asset_url=$(jq -er --arg expected "$expected" '.assets[] | select(.name == $expected) | .browser_download_url' "$response")"
             echo "release_url=$(jq -er '.html_url' "$response")"
             echo "current_version=$current_version"
+            echo "manifest_path=$manifest_path"
           } >> "$GITHUB_OUTPUT"
 
       - name: Decide whether promotion is needed
@@ -78,10 +87,11 @@ jobs:
           COMPARISON: ${{ steps.release.outputs.comparison }}
           CURRENT_VERSION: ${{ steps.release.outputs.current_version }}
           LATEST_VERSION: ${{ steps.release.outputs.version }}
+          MANIFEST_PATH: ${{ steps.release.outputs.manifest_path }}
         run: |
           case "$COMPARISON" in
             equal)
-              if [ -s core-channel/stable.json.sig ]; then
+              if [ -s "$MANIFEST_PATH.sig" ]; then
                 echo "Flowseal $LATEST_VERSION is already stable and has a detached signature."
                 echo "promote=false" >> "$GITHUB_OUTPUT"
               else
@@ -102,9 +112,14 @@ jobs:
         id: branch
         env:
           VERSION: ${{ steps.release.outputs.version }}
+          MANIFEST_PATH: ${{ steps.release.outputs.manifest_path }}
         run: |
           safe_version="$(printf '%s' "$VERSION" | sed -E 's/[^0-9.]+/-/g; s/^[.-]+//; s/[.-]+$//' | cut -c1-100)"
-          branch="automation/flowseal-$safe_version"
+          if [ "$MANIFEST_PATH" = core-channel/stable-zapret2.json ]; then
+            branch="automation/flowseal-zapret2-$safe_version"
+          else
+            branch="automation/flowseal-$safe_version"
+          fi
           git check-ref-format --branch "$branch" >/dev/null
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
@@ -131,6 +146,7 @@ jobs:
           BRANCH: ${{ steps.branch.outputs.branch }}
           VERSION: ${{ steps.release.outputs.version }}
           ASSET_URL: ${{ steps.release.outputs.asset_url }}
+          MANIFEST_PATH: ${{ steps.release.outputs.manifest_path }}
         run: |
           if ! git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -140,21 +156,23 @@ jobs:
           remote_ref="refs/remotes/origin/$BRANCH"
           changed="$(git diff --name-only main..."$remote_ref")"
           manifest="$(mktemp)"
-          git show "$remote_ref:core-channel/stable.json" > "$manifest"
-          expected_changed="$(printf '%s\n' core-channel/stable.json core-channel/stable.json.sig)"
+          git show "$remote_ref:$MANIFEST_PATH" > "$manifest"
+          expected_changed="$(printf '%s\n' "$MANIFEST_PATH" "$MANIFEST_PATH.sig" | sort)"
           changed_sorted="$(printf '%s\n' "$changed" | sort)"
-          if { [ "$changed_sorted" != "$(printf '%s\n' "$expected_changed" | sort)" ] && [ "$changed_sorted" != "core-channel/stable.json.sig" ]; } || \
+          if { [ "$changed_sorted" != "$expected_changed" ] && [ "$changed_sorted" != "$MANIFEST_PATH.sig" ]; } || \
              [ "$(jq -r '.version' "$manifest")" != "$VERSION" ] || \
              [ "$(jq -r '.artifacts | length' "$manifest")" != 1 ] || \
              [ "$(jq -r '.artifacts[0].url' "$manifest")" != "$ASSET_URL" ] || \
+             ! jq -e --arg path "$MANIFEST_PATH" 'if $path == "core-channel/stable-zapret2.json" then (.minUiVersion | strings | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) else (has("minUiVersion") | not) end' "$manifest" >/dev/null || \
              ! jq -e '.artifacts[0].checksum | .algorithm == "sha256" and (.value | test("^[0-9a-f]{64}$"))' "$manifest" >/dev/null || \
-             ! git cat-file -e "$remote_ref:core-channel/stable.json.sig"; then
+             ! git cat-file -e "$remote_ref:$MANIFEST_PATH.sig"; then
             echo "::error::Branch $BRANCH exists without an open PR but does not contain only the expected verified stable manifest. Inspect, fix, or delete that branch before rerunning."
             exit 1
           fi
           echo "Validated existing branch $BRANCH; the workflow will recover by creating its missing PR."
           echo "exists=true" >> "$GITHUB_OUTPUT"
           echo "checksum=$(jq -r '.artifacts[0].checksum.value' "$manifest")" >> "$GITHUB_OUTPUT"
+          echo "min_ui_version=$(jq -r '.minUiVersion // empty' "$manifest")" >> "$GITHUB_OUTPUT"
 
       - name: Promote Flowseal release in managed channel
         if: steps.decision.outputs.promote == 'true' && steps.pull_request.outputs.exists == 'false' && steps.existing_branch.outputs.exists == 'false'
@@ -176,24 +194,28 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MANIFEST_PATH: ${{ steps.release.outputs.manifest_path }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "::error::TAURI_SIGNING_PRIVATE_KEY is required."; exit 1; fi
-          npm run sign-core-channel
+          npm run tauri -- signer sign "$MANIFEST_PATH"
 
       - name: Verify the promotion diff
         if: steps.decision.outputs.promote == 'true' && steps.pull_request.outputs.exists == 'false' && steps.existing_branch.outputs.exists == 'false'
         id: manifest
+        env:
+          MANIFEST_PATH: ${{ steps.release.outputs.manifest_path }}
         run: |
           changed="$(git status --porcelain | sed -E 's/^...//')"
-          expected_changed="$(printf '%s\n' core-channel/stable.json core-channel/stable.json.sig)"
+          expected_changed="$(printf '%s\n' "$MANIFEST_PATH" "$MANIFEST_PATH.sig")"
           changed_sorted="$(printf '%s\n' "$changed" | sort)"
-          if [ "$changed_sorted" != "$(printf '%s\n' "$expected_changed" | sort)" ] && [ "$changed_sorted" != "core-channel/stable.json.sig" ]; then
+          if [ "$changed_sorted" != "$(printf '%s\n' "$expected_changed" | sort)" ] && [ "$changed_sorted" != "$MANIFEST_PATH.sig" ]; then
             echo "::error::Promotion must change only the core channel manifest and signature; changed paths: ${changed:-none}"
             exit 1
           fi
-          test -s core-channel/stable.json.sig
+          test -s "$MANIFEST_PATH.sig"
           git diff --check
-          echo "checksum=$(jq -er '.artifacts[0].checksum | select(.algorithm == "sha256") | .value | select(test("^[0-9a-f]{64}$"))' core-channel/stable.json)" >> "$GITHUB_OUTPUT"
+          echo "checksum=$(jq -er '.artifacts[0].checksum | select(.algorithm == "sha256") | .value | select(test("^[0-9a-f]{64}$"))' "$MANIFEST_PATH")" >> "$GITHUB_OUTPUT"
+          echo "min_ui_version=$(jq -r '.minUiVersion // empty' "$MANIFEST_PATH")" >> "$GITHUB_OUTPUT"
 
       - name: Commit and push automation branch
         if: steps.decision.outputs.promote == 'true' && steps.pull_request.outputs.exists == 'false' && steps.existing_branch.outputs.exists == 'false'
@@ -201,12 +223,13 @@ jobs:
           GH_TOKEN: ${{ secrets.FLOWSEAL_UPDATE_TOKEN }}
           BRANCH: ${{ steps.branch.outputs.branch }}
           VERSION: ${{ steps.release.outputs.version }}
+          MANIFEST_PATH: ${{ steps.release.outputs.manifest_path }}
         run: |
           gh auth setup-git
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git switch -c "$BRANCH"
-          git add core-channel/stable.json core-channel/stable.json.sig
+          git add "$MANIFEST_PATH" "$MANIFEST_PATH.sig"
           git commit -m "chore(core): promote Flowseal $VERSION to stable"
           git push --set-upstream origin "$BRANCH"
 
@@ -220,6 +243,7 @@ jobs:
           RELEASE_URL: ${{ steps.release.outputs.release_url }}
           ASSET_URL: ${{ steps.release.outputs.asset_url }}
           CHECKSUM: ${{ steps.existing_branch.outputs.checksum || steps.manifest.outputs.checksum }}
+          MIN_UI_VERSION: ${{ steps.existing_branch.outputs.min_ui_version || steps.manifest.outputs.min_ui_version }}
         run: |
           body="$(mktemp)"
           cat > "$body" <<EOF
@@ -227,6 +251,7 @@ jobs:
 
           - Current stable version: \`$CURRENT_VERSION\`
           - Proposed version: \`$VERSION\`
+          - Minimum ZAPRET UI version: \`${MIN_UI_VERSION:-none}\`
           - [Upstream Flowseal release]($RELEASE_URL)
           - [Release ZIP]($ASSET_URL)
           - SHA-256: \`$CHECKSUM\`

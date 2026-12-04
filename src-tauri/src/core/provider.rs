@@ -24,7 +24,22 @@ pub struct CoreRelease {
     pub provider: String,
     pub channel: String,
     pub version: String,
+    pub min_ui_version: Option<semver::Version>,
     pub artifacts: Vec<CoreArtifact>,
+}
+
+impl CoreRelease {
+    pub fn required_ui_update(&self, current: &semver::Version) -> Option<&semver::Version> {
+        self.min_ui_version
+            .as_ref()
+            .filter(|minimum| current < *minimum)
+    }
+
+    pub fn ensure_ui_compatible(&self, current: &semver::Version) -> Result<(), String> {
+        self.required_ui_update(current).map_or(Ok(()), |minimum| {
+            Err(format!("core_requires_ui_update:{minimum}"))
+        })
+    }
 }
 
 /// Runtime values substituted into Flowseal's GameFilter placeholders.
@@ -38,12 +53,20 @@ pub struct GameFilterSettings {
     pub udp_range: String,
 }
 
+#[derive(Clone, Serialize)]
+pub struct YouTubeWsStatus {
+    pub mode: String,
+    pub modes: Vec<String>,
+}
+
 /// Boundary between Tauri/core orchestration and an upstream core distribution.
 pub trait CoreProvider: Send + Sync {
     fn provider_name(&self) -> &'static str;
     fn paths(&self) -> &CorePaths;
     fn ipset_url(&self) -> &'static str;
     fn winws_executable(&self) -> PathBuf;
+    fn youtube_ws_status(&self) -> Option<YouTubeWsStatus>;
+    fn set_youtube_ws_mode(&self, mode: &str) -> Result<(), String>;
     fn local_version(&self) -> String;
     fn is_installed(&self) -> bool;
     fn strategies(&self) -> Result<Vec<String>, String>;

@@ -1,5 +1,6 @@
 import { $, invoke, listen } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
+import { coreUiRequirementError } from '../lib/core-update-errors.js';
 
 // Checks for zapret core binaries on first launch. If missing, downloads them
 // and reloads the page so the rest of the UI initialises with valid paths.
@@ -33,7 +34,7 @@ export async function ensureBinariesPresent() {
       await new Promise((r) => setTimeout(r, 1000));
       location.reload();
     } catch (err) {
-      if (statusEl) statusEl.textContent = t('download_failed') + ': ' + err + '\n\n' + t('restart_to_fix');
+      if (statusEl) statusEl.textContent = coreUiRequirementError(err) || (t('download_failed') + ': ' + err + '\n\n' + t('restart_to_fix'));
     }
     return false;
   } catch (err) {

@@ -82,7 +82,10 @@
                 <progress id="setup-progress-bar" class="ui-progress" max="100" value="0" data-i18n="setup_progress" data-i18n-attr="aria-label"></progress>
                 <p id="setup-progress-detail"></p>
             </div>
-            <p id="setup-error" class="setup-error" role="alert" hidden></p>
+            <div id="setup-error" class="setup-error" hidden>
+                <p id="setup-error-message" role="alert"></p>
+                <a id="setup-ui-releases" class="ui-button ui-button-sm mt-2" href="https://github.com/larrriiin/zapret-ui/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="core_update_ui_download" hidden>Download ZAPRET UI</a>
+            </div>
         </div>
         <footer class="setup-footer">
             <button id="setup-back" type="button" class="ui-button" data-i18n="setup_back">Back</button>

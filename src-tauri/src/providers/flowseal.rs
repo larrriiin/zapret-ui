@@ -5,7 +5,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::core::{CoreManifest, CorePaths, CoreProvider, GameFilterSettings};
+use crate::core::{CoreManifest, CorePaths, CoreProvider, GameFilterSettings, YouTubeWsStatus};
+use crate::status_files::{self, FileStamp};
+
+mod youtube_ws;
+use youtube_ws::YouTubeWs;
+pub(crate) use youtube_ws::SETTINGS_FILE as YOUTUBE_WS_SETTINGS_FILE;
 
 const IPSET_URL: &str = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt";
 const STRATEGY_CATALOG_NAME: &str = "strategies.json";
@@ -14,12 +19,16 @@ const CUSTOM_STRATEGIES_DIR: &str = "custom-strategies";
 const STRATEGY_CATALOG_SCHEMA_VERSION: u32 = 3;
 const CMD_ESCAPED_CATALOG_SCHEMA_VERSION: u32 = 2;
 static STRATEGY_CATALOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static YOUTUBE_WS_STATUS: status_files::Cache<Option<YouTubeWsStatus>> =
+    std::sync::Mutex::new(None);
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct StrategyCatalog {
     schema_version: u32,
     strategies: Vec<StrategyCatalogEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    youtube_ws: Option<YouTubeWs>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,6 +44,21 @@ struct StrategyCatalogEntry {
 enum StrategySource {
     Flowseal,
     Custom,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    Zapret1,
+    Zapret2,
+}
+
+impl Engine {
+    fn executable(self) -> &'static str {
+        match self {
+            Self::Zapret1 => "winws.exe",
+            Self::Zapret2 => "winws2.exe",
+        }
+    }
 }
 
 pub struct FlowsealProvider {
@@ -97,34 +121,99 @@ impl FlowsealProvider {
         true
     }
 
-    fn extract_strategy_arguments(content: &str, strategy: &str) -> Result<String, String> {
-        let lines: Vec<_> = content.lines().collect();
-        let start = lines
-            .iter()
-            .position(|line| line.to_ascii_lowercase().contains("winws.exe"))
-            .ok_or_else(|| format!("Не найдена строка с winws.exe в {}.bat", strategy))?;
+    fn extract_strategy(content: &str, strategy: &str) -> Result<(Engine, String), String> {
+        let mut lines = content
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty());
+        let (engine, first_line) = lines
+            .find_map(|line| {
+                let lower = line.to_ascii_lowercase();
+                if lower.starts_with("::") || lower.starts_with("rem ") {
+                    return None;
+                }
+                [Engine::Zapret1, Engine::Zapret2]
+                    .into_iter()
+                    .find_map(|engine| {
+                        let executable = engine.executable();
+                        let offset = lower.find(executable)? + executable.len();
+                        let suffix = &line[offset..];
+                        (suffix.starts_with('"') || suffix.starts_with(char::is_whitespace))
+                            .then(|| (engine, suffix.strip_prefix('"').unwrap_or(suffix).trim()))
+                    })
+            })
+            .ok_or_else(|| format!("No winws launch command in {strategy}.bat"))?;
         let mut command = String::new();
-        for raw in &lines[start..] {
-            let line = raw.trim();
+        for line in std::iter::once(first_line).chain(lines) {
             if let Some(rest) = line.strip_suffix('^') {
-                command.push_str(rest);
+                command.push_str(rest.trim_end());
                 command.push(' ');
             } else {
                 command.push_str(line);
                 break;
             }
         }
-        let lower = command.to_ascii_lowercase();
-        let offset = lower
-            .find("winws.exe\"")
-            .map(|p| p + 10)
-            .or_else(|| lower.find("winws.exe ").map(|p| p + 10))
-            .ok_or_else(|| format!("Не найдена строка с winws.exe в {}.bat", strategy))?;
-        let arguments = command[offset..].trim();
+        let arguments = command.trim();
         if arguments.is_empty() {
-            return Err(format!("Не найдены аргументы winws.exe в {}.bat", strategy));
+            return Err(format!("No winws arguments in {strategy}.bat"));
         }
-        Ok(Self::unescape_cmd_arguments(arguments))
+        Ok((engine, Self::unescape_cmd_arguments(arguments)))
+    }
+
+    fn engine(&self) -> Engine {
+        if self
+            .paths
+            .bin_dir()
+            .join(Engine::Zapret2.executable())
+            .is_file()
+        {
+            Engine::Zapret2
+        } else {
+            Engine::Zapret1
+        }
+    }
+
+    fn validate_custom_arguments(&self, engine: Engine, arguments: &str) -> Result<(), String> {
+        if engine != Engine::Zapret2 {
+            return Ok(());
+        }
+        for token in crate::split_arguments(arguments) {
+            let (flag, value) = token.split_once('=').unwrap_or((&token, ""));
+            let option = flag.trim_start_matches('-');
+            let lua_option = flag.starts_with('-')
+                && !option.is_empty()
+                && (option.starts_with("lua") || "lua-init".starts_with(option));
+            let allowed = match flag {
+                "--lua-desync" => true,
+                "--lua-init" => value
+                    .strip_prefix("@%LUA%")
+                    .is_some_and(|script| self.has_managed_lua(script)),
+                _ => !lua_option,
+            };
+            if token.starts_with('@') || !allowed {
+                return Err("strategy_import_error_lua".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn has_managed_lua(&self, name: &str) -> bool {
+        name.ends_with(".lua")
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+            && self.paths.lua_dir().join(name).is_file()
+    }
+
+    fn validate_managed_lua(&self, arguments: &str) -> Result<(), String> {
+        for token in crate::split_arguments(arguments) {
+            if let Some(name) = token.strip_prefix("--lua-init=@%LUA%") {
+                if !self.has_managed_lua(name) {
+                    return Err(format!("Missing or invalid Flowseal Lua script: {name}"));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn resolve_strategy_arguments(
@@ -153,6 +242,7 @@ impl FlowsealProvider {
         let suffix = std::path::MAIN_SEPARATOR.to_string();
         let bin = self.paths.bin_dir().to_string_lossy().to_string() + &suffix;
         let lists = self.paths.lists_dir().to_string_lossy().to_string() + &suffix;
+        let lua = self.paths.lua_dir().to_string_lossy().to_string() + &suffix;
         let root = self.paths.root().to_string_lossy().to_string() + &suffix;
         let lists_path = self.paths.lists_dir();
         let user_list = crate::ipset::USER_INCLUDE_FILE;
@@ -177,13 +267,8 @@ impl FlowsealProvider {
         } else {
             arguments.to_owned()
         };
-        let args = arguments
-            .replace("%GameFilter%", gf)
-            .replace("%GameFilterTCP%", gftcp)
-            .replace("%GameFilterUDP%", gfudp)
-            .replace("%BIN%", &bin)
-            .replace("%LISTS%", &lists);
-        args.split_whitespace()
+        arguments
+            .split_whitespace()
             .map(|word| {
                 if let Some(rest) = word.strip_prefix("\"@") {
                     format!("\"{}{}", root, rest)
@@ -193,6 +278,12 @@ impl FlowsealProvider {
             })
             .collect::<Vec<_>>()
             .join(" ")
+            .replace("%GameFilter%", gf)
+            .replace("%GameFilterTCP%", gftcp)
+            .replace("%GameFilterUDP%", gfudp)
+            .replace("%BIN%", &bin)
+            .replace("%LISTS%", &lists)
+            .replace("%LUA%", &lua)
     }
 
     fn strategy_files(directory: &Path) -> Result<Vec<(String, PathBuf)>, String> {
@@ -238,6 +329,25 @@ impl FlowsealProvider {
         self.paths.root().join(STRATEGY_CATALOG_NAME)
     }
 
+    fn youtube_ws_path(&self) -> PathBuf {
+        self.paths.utils_dir().join(YOUTUBE_WS_SETTINGS_FILE)
+    }
+
+    fn strategy_names(catalog: StrategyCatalog) -> Vec<String> {
+        catalog
+            .strategies
+            .iter()
+            .filter(|entry| {
+                entry.source == StrategySource::Custom
+                    || !catalog.strategies.iter().any(|other| {
+                        other.source == StrategySource::Custom
+                            && other.name.eq_ignore_ascii_case(&entry.name)
+                    })
+            })
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
+
     fn upstream_service_script(&self) -> PathBuf {
         self.paths.root().join("service.bat")
     }
@@ -274,18 +384,26 @@ impl FlowsealProvider {
         &self,
         upstream_files: &[(String, PathBuf)],
     ) -> Result<StrategyCatalog, String> {
-        let mut strategies: Vec<StrategyCatalogEntry> =
-            if upstream_files.is_empty() && self.catalog_path().is_file() {
-                let mut existing = self.read_catalog_file()?;
-                Self::migrate_catalog(&mut existing);
-                existing
-                    .strategies
-                    .into_iter()
-                    .filter(|entry| entry.source == StrategySource::Flowseal)
-                    .collect()
-            } else {
-                Vec::new()
-            };
+        let engine = self.engine();
+        let mut catalog = if upstream_files.is_empty() && self.catalog_path().is_file() {
+            let mut existing = self.read_catalog_file()?;
+            Self::migrate_catalog(&mut existing);
+            existing
+                .strategies
+                .retain(|entry| entry.source == StrategySource::Flowseal);
+            existing
+        } else {
+            StrategyCatalog {
+                schema_version: STRATEGY_CATALOG_SCHEMA_VERSION,
+                strategies: Vec::new(),
+                youtube_ws: None,
+            }
+        };
+        if engine == Engine::Zapret2 && self.upstream_service_script().is_file() {
+            let service = fs::read_to_string(self.upstream_service_script())
+                .map_err(|e| format!("Cannot read Flowseal service settings: {e}"))?;
+            catalog.youtube_ws = YouTubeWs::from_service(&service)?;
+        }
         for (source, files) in [
             (StrategySource::Flowseal, upstream_files.to_vec()),
             (StrategySource::Custom, self.custom_strategy_files()?),
@@ -293,28 +411,51 @@ impl FlowsealProvider {
             for (name, path) in files {
                 let content = fs::read_to_string(&path)
                     .map_err(|e| format!("Не удалось прочитать {}: {e}", path.display()))?;
+                let (strategy_engine, arguments) = Self::extract_strategy(&content, &name)?;
+                if strategy_engine != engine {
+                    if source == StrategySource::Custom {
+                        continue;
+                    }
+                    return Err(format!(
+                        "Strategy {name} requires {}",
+                        strategy_engine.executable()
+                    ));
+                }
+                if source == StrategySource::Custom
+                    && self.validate_custom_arguments(engine, &arguments).is_err()
+                {
+                    continue;
+                }
                 let entry = StrategyCatalogEntry {
-                    arguments: Self::extract_strategy_arguments(&content, &name)?,
+                    arguments,
                     name: name.clone(),
                     source,
                 };
-                if let Some(existing) = strategies
-                    .iter_mut()
-                    .find(|item| item.name.eq_ignore_ascii_case(&name))
+                catalog.strategies.push(entry);
+            }
+        }
+        catalog
+            .strategies
+            .sort_by(|a, b| natural_compare(&a.name, &b.name));
+        if engine == Engine::Zapret2 {
+            if let Some(settings) = &catalog.youtube_ws {
+                settings.validate_scripts(|arguments| self.validate_managed_lua(arguments))?;
+            }
+            for entry in catalog
+                .strategies
+                .iter()
+                .filter(|entry| entry.source == StrategySource::Flowseal)
+            {
+                self.validate_managed_lua(&entry.arguments)?;
+                if catalog.youtube_ws.is_none()
+                    && (entry.arguments.contains("%YoutubeWSOptions%")
+                        || entry.arguments.contains("%YoutubeWSProfile%"))
                 {
-                    // A custom strategy intentionally takes precedence if a future
-                    // Flowseal release introduces a preset with the same name.
-                    *existing = entry;
-                } else {
-                    strategies.push(entry);
+                    return Err("Missing YouTube WS configuration for installed strategies".into());
                 }
             }
         }
-        strategies.sort_by(|a, b| natural_compare(&a.name, &b.name));
-        Ok(StrategyCatalog {
-            schema_version: STRATEGY_CATALOG_SCHEMA_VERSION,
-            strategies,
-        })
+        Ok(catalog)
     }
 
     fn write_catalog(&self, catalog: &StrategyCatalog) -> Result<(), String> {
@@ -418,14 +559,20 @@ impl FlowsealProvider {
                 catalog.schema_version
             ));
         }
+        if catalog
+            .youtube_ws
+            .as_ref()
+            .is_some_and(|settings| !settings.valid())
+        {
+            return Err("Invalid YouTube WS strategy catalog".into());
+        }
         for (index, entry) in catalog.strategies.iter().enumerate() {
             if entry.name.trim().is_empty() || entry.arguments.trim().is_empty() {
                 return Err(format!("Strategy catalog entry {index} is incomplete"));
             }
-            if catalog.strategies[..index]
-                .iter()
-                .any(|previous| previous.name.eq_ignore_ascii_case(&entry.name))
-            {
+            if catalog.strategies[..index].iter().any(|previous| {
+                previous.source == entry.source && previous.name.eq_ignore_ascii_case(&entry.name)
+            }) {
                 return Err(format!(
                     "Strategy catalog contains duplicate name: {}",
                     entry.name
@@ -489,7 +636,40 @@ impl CoreProvider for FlowsealProvider {
         IPSET_URL
     }
     fn winws_executable(&self) -> PathBuf {
-        self.paths.bin_dir().join("winws.exe")
+        self.paths.bin_dir().join(self.engine().executable())
+    }
+    fn youtube_ws_status(&self) -> Option<YouTubeWsStatus> {
+        let catalog = self.catalog_path();
+        let settings_path = self.youtube_ws_path();
+        status_files::read(
+            &YOUTUBE_WS_STATUS,
+            || {
+                Ok([
+                    FileStamp::optional(&catalog)?,
+                    FileStamp::optional(&settings_path)?,
+                ]
+                .into_iter()
+                .flatten()
+                .collect())
+            },
+            |_| {
+                Ok(self
+                    .read_catalog_file()
+                    .ok()
+                    .and_then(|catalog| catalog.youtube_ws)
+                    .map(|settings| settings.status(&settings_path)))
+            },
+        )
+        .ok()
+        .flatten()
+    }
+    fn set_youtube_ws_mode(&self, mode: &str) -> Result<(), String> {
+        let settings = self
+            .read_catalog()?
+            .youtube_ws
+            .ok_or("youtube_ws_unavailable")?;
+        crate::privileges::writable(self.paths.utils_dir().as_path())?;
+        settings.set_mode(&self.youtube_ws_path(), mode)
     }
     fn local_version(&self) -> String {
         self.version_from_manifest()
@@ -503,12 +683,7 @@ impl CoreProvider for FlowsealProvider {
         self.paths.root().is_dir() && (managed || legacy)
     }
     fn strategies(&self) -> Result<Vec<String>, String> {
-        Ok(self
-            .read_catalog()?
-            .strategies
-            .into_iter()
-            .map(|strategy| strategy.name)
-            .collect())
+        self.read_catalog().map(Self::strategy_names)
     }
     fn strategies_readonly(&self) -> Result<Vec<String>, String> {
         let _guard = STRATEGY_CATALOG_LOCK
@@ -523,11 +698,7 @@ impl CoreProvider for FlowsealProvider {
             self.read_catalog_from(&self.paths.root().join(STRATEGY_CATALOG_BACKUP_NAME))?
         };
         Self::migrate_catalog(&mut catalog);
-        Ok(catalog
-            .strategies
-            .into_iter()
-            .map(|strategy| strategy.name)
-            .collect())
+        Ok(Self::strategy_names(catalog))
     }
     fn parse_strategy(
         &self,
@@ -538,9 +709,17 @@ impl CoreProvider for FlowsealProvider {
         let entry = catalog
             .strategies
             .iter()
-            .find(|entry| entry.name.eq_ignore_ascii_case(strategy))
+            .filter(|entry| entry.name.eq_ignore_ascii_case(strategy))
+            .max_by_key(|entry| entry.source == StrategySource::Custom)
             .ok_or_else(|| format!("Стратегия не найдена в каталоге: {strategy}"))?;
-        Ok(self.resolve_strategy_arguments(&entry.arguments, game_filter))
+        let args = match &catalog.youtube_ws {
+            Some(settings) => settings.apply(&self.youtube_ws_path(), &entry.arguments),
+            None => entry.arguments.clone(),
+        };
+        if args.contains("%YoutubeWSOptions%") || args.contains("%YoutubeWSProfile%") {
+            return Err("Missing YouTube WS configuration for this strategy".into());
+        }
+        Ok(self.resolve_strategy_arguments(&args, game_filter))
     }
     fn import_custom_strategy(&self, name: &str, content: &str) -> Result<(), String> {
         if content.is_empty() || content.len() > 256 * 1024 || content.contains('\0') {
@@ -549,8 +728,12 @@ impl CoreProvider for FlowsealProvider {
         if name.eq_ignore_ascii_case("service") {
             return Err("strategy_import_error_reserved_name".to_string());
         }
-        Self::extract_strategy_arguments(content, name)
+        let (engine, arguments) = Self::extract_strategy(content, name)
             .map_err(|_| "strategy_import_error_parse".to_string())?;
+        if engine != self.engine() {
+            return Err("strategy_import_error_engine".into());
+        }
+        self.validate_custom_arguments(engine, &arguments)?;
 
         let directory = self.paths.root().join(CUSTOM_STRATEGIES_DIR);
         fs::create_dir_all(&directory).map_err(|e| format!("strategy_import_error_write: {e}"))?;
@@ -598,7 +781,7 @@ impl CoreProvider for FlowsealProvider {
         for (strategy, path) in &upstream_strategies {
             let content = fs::read_to_string(path)
                 .map_err(|e| format!("Cannot read strategy {strategy}: {e}"))?;
-            Self::extract_strategy_arguments(&content, strategy)
+            Self::extract_strategy(&content, strategy)
                 .map_err(|e| format!("Strategy {strategy} cannot be parsed: {e}"))?;
         }
         // A downloaded or legacy Flowseal package still carries service.bat.
@@ -718,6 +901,7 @@ mod tests {
             serde_json::to_vec(&StrategyCatalog {
                 schema_version: 1,
                 strategies: Vec::new(),
+                youtube_ws: None,
             })
             .unwrap(),
         )
@@ -748,6 +932,7 @@ mod tests {
         let root = temp();
         let catalog = StrategyCatalog {
             schema_version: STRATEGY_CATALOG_SCHEMA_VERSION,
+            youtube_ws: None,
             strategies: vec![StrategyCatalogEntry {
                 name: "general".to_string(),
                 arguments: "--wf-tcp=80".to_string(),
@@ -837,7 +1022,7 @@ mod tests {
     #[test]
     fn parses_multiline_strategy_and_variables() {
         let p = FlowsealProvider::new("core");
-        let template = FlowsealProvider::extract_strategy_arguments("\"%BIN%winws.exe\" --filter-tcp=%GameFilterTCP% ^\n --hostlist=\"%LISTS%list.txt\" --fake=^! --literal-caret=^^ --quoted=\"^!\" --fake-file=\"@bin\\fake.bin\"", "ALT").expect("parse");
+        let (_, template) = FlowsealProvider::extract_strategy("\"%BIN%winws.exe\" --filter-tcp=%GameFilterTCP% ^\n --hostlist=\"%LISTS%list.txt\" --fake=^! --literal-caret=^^ --quoted=\"^!\" --fake-file=\"@bin\\fake.bin\"", "ALT").expect("parse");
         let args = p.resolve_strategy_arguments(
             &template,
             &GameFilterSettings {
@@ -852,13 +1037,163 @@ mod tests {
         assert!(args.contains("--literal-caret=^"));
         assert!(args.contains("--quoted=\"^!\""));
         assert!(!args.contains("--fake=^!"));
-        assert!(FlowsealProvider::extract_strategy_arguments("echo no", "ALT").is_err());
+        assert!(FlowsealProvider::extract_strategy("echo no", "ALT").is_err());
+    }
+
+    #[test]
+    fn zapret2_import_resolves_lua_and_youtube_ws_and_preserves_legacy_strategies() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("Flowseal  2.0");
+        let provider = FlowsealProvider::new(&root);
+        for folder in ["bin", "lua", "utils", "lists", CUSTOM_STRATEGIES_DIR] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in [
+            "bin/winws2.exe",
+            "bin/WinDivert.dll",
+            "bin/WinDivert64.sys",
+            "lua/blobs.lua",
+            "lua/zapret-lib.lua",
+            "lua/zapret-antidpi.lua",
+            "lua/wssize-compensate.lua",
+            "lua/wssize-retry.lua",
+        ] {
+            fs::write(root.join(file), "fixture").unwrap();
+        }
+        fs::write(
+            root.join("service.bat"),
+            r#"set "LOCAL_VERSION=2.0.0"
+:youtube_ws_status
+if not exist "%YoutubeWSFile%" set "YoutubeWSRequestedMode=ws-disorder"
+call :youtube_ws_mode disabled
+call :youtube_ws_mode ws-disorder "--lua-desync=example"
+set "YoutubeWSOptions=--lua-init=@"..\lua\wssize-retry.lua""
+set "YoutubeWSProfile=--name=GooglevideoWS %YoutubeWSActions% --new"
+:youtube_ws_mode
+"#,
+        )
+        .unwrap();
+        fs::write(root.join("general.bat"), r#"start "zapret" /min "%BIN%winws2.exe" --wf-tcp-out=443,%GameFilterTCP% %YoutubeWSOptions% ^
+
+--lua-init=@"%LUA%blobs.lua" ^
+
+%YoutubeWSProfile% ^
+--filter-tcp=443 --lua-desync=main
+"#).unwrap();
+        let legacy = root.join(CUSTOM_STRATEGIES_DIR).join("general.bat");
+        fs::write(&legacy, "winws.exe --wf-tcp=80").unwrap();
+
+        assert_eq!(
+            provider.validate_installation().unwrap(),
+            ("2.0.0".into(), 1)
+        );
+        assert_eq!(provider.strategies().unwrap(), ["general"]);
+        assert!(legacy.is_file());
+        let game_filter = GameFilterSettings {
+            mode: "tcp".into(),
+            tcp_range: "4000-5000".into(),
+            udp_range: "7000-8000".into(),
+        };
+        // A catalog imported by an earlier build may still carry Flowseal's default.
+        let catalog_path = provider.catalog_path();
+        let mut catalog: serde_json::Value =
+            serde_json::from_slice(&fs::read(&catalog_path).unwrap()).unwrap();
+        catalog["youtubeWs"]["default_mode"] = "ws-disorder".into();
+        fs::write(&catalog_path, serde_json::to_vec(&catalog).unwrap()).unwrap();
+
+        assert_eq!(provider.youtube_ws_status().unwrap().mode, "disabled");
+        let default_args = provider.parse_strategy("general", &game_filter).unwrap();
+        assert!(!default_args.contains("GooglevideoWS"));
+        assert!(!default_args.contains("wssize-retry.lua"));
+
+        provider.set_youtube_ws_mode("ws-disorder").unwrap();
+        assert_eq!(provider.youtube_ws_status().unwrap().mode, "ws-disorder");
+        let args =
+            crate::split_arguments(&provider.parse_strategy("general", &game_filter).unwrap());
+        assert!(args.contains(&"--wf-tcp-out=443,4000-5000".into()));
+        assert!(args.contains(&format!(
+            "--lua-init=@{}",
+            root.join("lua").join("blobs.lua").display()
+        )));
+        assert!(args.iter().any(|arg| arg.ends_with("wssize-retry.lua")));
+        assert!(args.contains(&"--lua-desync=example".into()));
+        assert!(args.contains(&"--lua-desync=main".into()));
+        assert!(args.iter().all(|arg| !arg.contains('%')));
+
+        provider.set_youtube_ws_mode("disabled").unwrap();
+        assert_eq!(provider.youtube_ws_status().unwrap().mode, "disabled");
+        let args = provider.parse_strategy("general", &game_filter).unwrap();
+        assert!(!args.contains("GooglevideoWS"));
+        assert!(args.contains("--lua-desync=main"));
+        assert!(provider.set_youtube_ws_mode("unknown").is_err());
+        assert_eq!(
+            provider.import_custom_strategy("legacy", "winws.exe --wf-tcp=80"),
+            Err("strategy_import_error_engine".into())
+        );
+        assert_eq!(
+            provider.import_custom_strategy("inline", "winws2.exe --lua-init=example"),
+            Err("strategy_import_error_lua".into())
+        );
+        provider.import_custom_strategy("custom", r#"winws2.exe --wf-tcp-out=443 --lua-init=@"%LUA%zapret-lib.lua" --lua-desync=example"#).unwrap();
+        assert!(provider.strategies().unwrap().contains(&"custom".into()));
+    }
+
+    #[test]
+    #[ignore = "requires an extracted official Flowseal 2.x package in ZAPRET_FLOWSEAL_TEST_DIR"]
+    fn validates_official_zapret2_strategies() {
+        let package = std::env::var_os("ZAPRET_FLOWSEAL_TEST_DIR").unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("Flowseal 2");
+        fs::create_dir(&root).unwrap();
+        crate::copy_dir_contents(Path::new(&package), &root).unwrap();
+        let provider = FlowsealProvider::new(&root);
+        let (version, count) = provider.validate_installation().unwrap();
+        let game_filter = GameFilterSettings {
+            mode: "all".into(),
+            tcp_range: "1024-65535".into(),
+            udp_range: "1024-65535".into(),
+        };
+        let strategies = provider.strategies().unwrap();
+        assert_eq!(strategies.len(), count);
+        let youtube_ws = provider.youtube_ws_status().unwrap();
+        assert_eq!(youtube_ws.mode, "disabled");
+        let modes = youtube_ws.modes;
+        for mode in &modes {
+            provider.set_youtube_ws_mode(mode).unwrap();
+            for strategy in &strategies {
+                let arguments = provider.parse_strategy(strategy, &game_filter).unwrap();
+                let tokens = crate::split_arguments(&arguments);
+                assert!(
+                    tokens.iter().all(|arg| !arg.contains('%')),
+                    "{strategy}: {arguments}"
+                );
+                for token in &tokens {
+                    if let Some(script) = token.strip_prefix("--lua-init=@") {
+                        assert!(Path::new(script).is_file(), "{strategy}: missing {script}");
+                    }
+                }
+                assert!(
+                    tokens.iter().any(|arg| arg.starts_with("--lua-desync=")),
+                    "{strategy}"
+                );
+                assert_eq!(
+                    tokens.iter().any(|arg| arg == "--name=GooglevideoWS"),
+                    mode != "disabled",
+                    "{strategy}"
+                );
+            }
+        }
+        println!(
+            "Flowseal {version}: {count} strategies across {} YouTube WS modes",
+            modes.len()
+        );
     }
 
     #[test]
     fn migrates_cmd_escaped_catalog_arguments_exactly_once() {
         let mut catalog = StrategyCatalog {
             schema_version: CMD_ESCAPED_CATALOG_SCHEMA_VERSION,
+            youtube_ws: None,
             strategies: vec![StrategyCatalogEntry {
                 name: "general (FAKE TLS AUTO)".to_string(),
                 arguments: "--fake=^! --literal-caret=^^ --quoted=\"^!\"".to_string(),

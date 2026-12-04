@@ -23,6 +23,9 @@ impl CorePaths {
     pub fn utils_dir(&self) -> PathBuf {
         self.root.join("utils")
     }
+    pub fn lua_dir(&self) -> PathBuf {
+        self.root.join("lua")
+    }
 }
 
 #[cfg(test)]
