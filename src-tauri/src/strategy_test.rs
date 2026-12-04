@@ -590,7 +590,7 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     #[test]
     fn strategy_http_client_ignores_environment_proxy() {
@@ -623,8 +623,16 @@ mod tests {
             let origin = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/", origin.local_addr().unwrap());
             let server = tokio::spawn(async move {
-                let (mut stream, _) = origin.accept().await.unwrap();
-                stream.read(&mut [0; 1024]).await.unwrap();
+                let (stream, _) = origin.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
                 stream
                     .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
                     .await
