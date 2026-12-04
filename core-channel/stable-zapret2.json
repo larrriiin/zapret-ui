@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "channel": "stable",
+  "provider": "flowseal",
+  "version": "2.0.0",
+  "minUiVersion": "26.12.1",
+  "artifacts": [
+    {
+      "url": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/2.0.0/zapret-discord-youtube-2.0.0.zip",
+      "checksum": {
+        "algorithm": "sha256",
+        "value": "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70"
+      }
+    }
+  ]
+}
