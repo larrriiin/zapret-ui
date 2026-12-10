@@ -2,7 +2,13 @@ import { invoke } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
 
 const STORAGE_KEY = 'zapret_notified_updates_v1';
-const COMPONENTS = { ui: 'updates_component_ui', core: 'zapret_core', telegram: 'tg_title' };
+const COMPONENTS = {
+  ui: 'updates_component_ui',
+  core: 'zapret_core',
+  telegram: 'tg_title',
+  warp: 'updates_component_warp',
+  wiresock: 'updates_component_wiresock',
+};
 
 export function availableUpdateVersions(data) {
   return Object.fromEntries(Object.keys(COMPONENTS)

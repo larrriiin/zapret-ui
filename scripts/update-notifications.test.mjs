@@ -16,8 +16,9 @@ test('groups components, remembers versions across launches, re-notifies only fo
   assert.equal(await notify({ ui: component('27.1') }), false);
   const afterRestart = createUpdateNotifier(options);
   assert.equal(await afterRestart({ ui: component('27.1') }), false);
-  assert.equal(await afterRestart({ ui: component('27.1'), core: component('1.12'), telegram: component('2.1') }), true);
-  assert.deepEqual(deliveries[1], ['ui', 'core', 'telegram']);
+  assert.equal(await afterRestart({ ui: component('27.1'), core: component('1.12'), telegram: component('2.1'),
+    warp: component('2026.9.4083.0'), wiresock: component('3.8.2.1') }), true);
+  assert.deepEqual(deliveries[1], ['ui', 'core', 'telegram', 'warp', 'wiresock']);
   assert.equal(await afterRestart({ ui: component('27.2'), core: component('1.12') }), true);
   assert.equal(deliveries.length, 3);
 });
@@ -42,6 +43,7 @@ test('hidden-window startup sends a native notification, with no background moda
       if (command === 'get_local_version_cmd') return '1.10';
       if (command === 'get_core_update_info') throw new Error('offline core');
       if (command === 'get_telegram_status') return { installed: false };
+      if (command === 'check_tunnel_updates') return { warp: null, wiresock: null };
       if (command === 'notify_available_updates') return true;
       throw new Error(command);
     } },

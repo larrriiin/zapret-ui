@@ -38,6 +38,7 @@ This is an operating desktop application. Keep controls consistent across sectio
 | Overlay backdrop | `ui-overlay` | Apply to the existing outer overlay; keep its visibility and stacking classes |
 | Progress bar | `ui-progress` | Keep the existing ID, value and accessible label |
 | User list row | `ui-list-row` | Shared row treatment, with an icon action for deletion |
+| Update component | `ui-update-row`, `ui-update-status` | The shared update window uses one panel per component. Use `data-available="true"` for the availability pill, and `ui-button ui-button-sm` with the applicable action variant. |
 
 Geometry tokens: `--ui-radius-control`, `--ui-radius-panel`, `--ui-control-height`, `--ui-border`, `--ui-focus`, `--ui-duration`. Colors always resolve through the current theme; never bake a dark-theme color into a component.
 
@@ -46,6 +47,8 @@ Shared rules live in Tailwind's `components` layer so layout and state utilities
 Connection actions use `ui-button-connect` / `ui-button-status` in addition to the base button. They retain their prominent size and runtime state. The window titlebar, navigation rail, theme previews, charts, diagnostics reports, and onboarding window composition have distinct roles; share primitives inside them without forcing their layouts to match.
 
 Do not override shared height, radius, font or padding just because a control lives in WARP or Telegram. Add a named reusable variant if an actual density or semantic difference is necessary. Preserve IDs and behavior hooks when replacing visual classes.
+
+The update window in `src/features/updates.js` is the row reference. Place the component name and versions on the left and the status and action on the right. A module with update checks turned off shows its installed version and the disabled status.
 
 ## Collapsible panels
 

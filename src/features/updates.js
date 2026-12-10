@@ -14,6 +14,12 @@ import { refreshCoreVersion } from './versions.js';
 import { loadStrategies } from './strategies.js';
 import { showConfirm, showAlert } from '../lib/dom.js';
 import { checkTelegramUpdate, mountTelegramUpdate, isTelegramUpdating } from './telegram-updates.js';
+import {
+  applyTunnelUpdatePreferences,
+  getTunnelUpdateOptions,
+  initTunnelUpdatePreferences,
+  mountTunnelUpdates,
+} from './tunnel-updates.js';
 
 import { notifyUpdates } from './update-notifications.js';
 
@@ -34,10 +40,11 @@ export function shouldSurfaceUpdateCheckFailure({
   hasCoreUpdate,
   coreRequiresUiUpdate = false,
   hasTelegramUpdate,
+  hasTunnelUpdate,
   uiFailed,
   coreFailed,
 }) {
-  return !hasUIUpdate && !hasCoreUpdate && !coreRequiresUiUpdate && !hasTelegramUpdate && (uiFailed || coreFailed);
+  return !hasUIUpdate && !hasCoreUpdate && !coreRequiresUiUpdate && !hasTelegramUpdate && !hasTunnelUpdate && (uiFailed || coreFailed);
 }
 
 async function withTimeout(promise, timeoutMs) {
@@ -262,9 +269,7 @@ function showDualUpdateModal(data, manual = false) {
   modal.id = 'update-modal';
   modal.className = 'fixed inset-0 z-[1000] flex items-center justify-center p-6 ui-overlay animate-fade-in';
 
-  const uiStatus = data.ui.available
-    ? `<span class="px-2 py-0.5 bg-primary/20 text-primary text-[10px] font-bold rounded-full uppercase">${t('update_available_short')}</span>`
-    : `<span class="text-on-surface-variant/50 text-[10px] font-bold uppercase">${t(data.ui.error ? 'tg_update_check_failed' : 'up_to_date')}</span>`;
+  const uiStatus = `<span class="ui-update-status" data-available="${data.ui.available}">${t(data.ui.available ? 'update_available_short' : data.ui.error ? 'tg_update_check_failed' : 'up_to_date')}</span>`;
   const coreStatusLabels = {
     update_available: t('update_available_short'),
     not_installed: t('core_not_installed'),
@@ -273,55 +278,55 @@ function showDualUpdateModal(data, manual = false) {
     ahead: t('core_update_ahead'),
     unknown: t('core_update_unknown'),
   };
-  const coreStatus = `<span class="${data.core.available ? 'text-secondary' : 'text-on-surface-variant/70'} text-[10px] font-bold uppercase">${coreStatusLabels[data.core.status] || t('core_update_unknown')}</span>`;
+  const coreStatus = `<span class="ui-update-status${data.core.available ? ' text-secondary' : ''}">${coreStatusLabels[data.core.status] || t('core_update_unknown')}</span>`;
   const coreCurrentVersion = coreCurrentVersionLabel(data.core);
   const coreRequiresUi = data.core.status === 'requires_ui_update';
 
   modal.innerHTML = `
-    <div class="ui-dialog-surface max-w-lg w-full animate-scale-in">
-      <div class="flex flex-col items-center">
+    <div class="ui-dialog-surface max-w-lg w-full animate-scale-in flex flex-col overflow-hidden">
+      <div class="flex shrink-0 flex-col items-center mb-4">
         <div class="w-16 h-16 bg-primary/10 rounded-2xl flex items-center justify-center mb-6">
           <span class="material-symbols-outlined text-3xl text-primary">system_update_alt</span>
         </div>
         <h3 id="update-modal-title" class="font-headline text-2xl font-black text-on-surface mb-2 uppercase tracking-tight">${t('check_updates')}</h3>
-        <p id="update-modal-phase" class="min-h-5 text-xs text-on-surface-variant text-center mb-6"></p>
+        <p id="update-modal-phase" class="text-xs text-on-surface-variant text-center empty:hidden"></p>
+      </div>
 
-        <div id="update-components" class="w-full space-y-3 mb-8">
-          <div class="flex items-center justify-between p-4 bg-white/5 rounded-2xl border border-white/5">
-            <div class="flex flex-col items-start text-left">
-              <span class="text-[10px] font-bold text-primary/70 uppercase tracking-wider mb-1">${t('app_ui')}</span>
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-bold text-on-surface">v${data.ui.current}</span>
-                ${data.ui.available ? `<span class="material-symbols-outlined text-xs text-on-surface-variant/40">arrow_forward</span> <span class="text-sm font-bold text-primary">v${data.ui.latest}</span>` : ''}
-              </div>
-            </div>
-            <div class="flex flex-col items-end gap-3">
-              ${uiStatus}
-              ${data.ui.available ? `<button id="modal-update-ui-btn" class="ui-button ui-button-primary ui-button-sm">${t('update_now')}</button>` : ''}
+      <div id="update-components" class="min-h-0 w-full space-y-3 overflow-y-auto">
+        <div class="ui-update-row flex items-center justify-between">
+          <div class="flex flex-col items-start text-left">
+            <span class="text-[10px] font-bold text-primary/70 uppercase tracking-wider mb-1">${t('app_ui')}</span>
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-bold text-on-surface">v${data.ui.current}</span>
+              ${data.ui.available ? `<span class="material-symbols-outlined text-xs text-on-surface-variant/40">arrow_forward</span> <span class="text-sm font-bold text-primary">v${data.ui.latest}</span>` : ''}
             </div>
           </div>
-
-          <div class="flex items-center justify-between p-4 bg-white/5 rounded-2xl border border-white/5">
-            <div class="flex flex-col items-start text-left">
-              <span class="text-[10px] font-bold text-secondary/70 uppercase tracking-wider mb-1">${t('zapret_core')} · ${t('core_stable_channel')}</span>
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-bold text-on-surface">${coreCurrentVersion}</span>
-                ${data.core.available || coreRequiresUi ? '<span class="material-symbols-outlined text-xs text-on-surface-variant/40">arrow_forward</span> <span id="modal-core-candidate" class="text-sm font-bold text-secondary"></span>' : ''}
-              </div>
-              ${coreRequiresUi ? '<p id="modal-core-requirement" class="mt-1 text-xs text-on-surface-variant"></p>' : ''}
-            </div>
-            <div class="flex flex-col items-end gap-3">
-              ${coreStatus}
-              ${(data.core.status === 'update_available' || data.core.status === 'not_installed') ? `<button id="modal-update-core-btn" class="ui-button ui-button-accent ui-button-sm">${t('update_now')}</button>` : ''}
-              <a id="modal-core-ui-releases" class="ui-button ui-button-sm" href="https://github.com/larrriiin/zapret-ui/releases/latest" target="_blank" rel="noopener noreferrer" ${coreRequiresUi && !data.ui.available ? '' : 'hidden'}>${t('core_update_ui_download')}</a>
-            </div>
+          <div class="flex flex-col items-end gap-3">
+            ${uiStatus}
+            ${data.ui.available ? `<button id="modal-update-ui-btn" class="ui-button ui-button-primary ui-button-sm">${t('update_now')}</button>` : ''}
           </div>
         </div>
 
-        <button id="modal-close-btn" class="ui-button w-full">
-          ${t('close')}
-        </button>
+        <div class="ui-update-row flex items-center justify-between">
+          <div class="flex flex-col items-start text-left">
+            <span class="text-[10px] font-bold text-secondary/70 uppercase tracking-wider mb-1">${t('zapret_core')} · ${t('core_stable_channel')}</span>
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-bold text-on-surface">${coreCurrentVersion}</span>
+              ${data.core.available || coreRequiresUi ? '<span class="material-symbols-outlined text-xs text-on-surface-variant/40">arrow_forward</span> <span id="modal-core-candidate" class="text-sm font-bold text-secondary"></span>' : ''}
+            </div>
+            ${coreRequiresUi ? '<p id="modal-core-requirement" class="mt-1 text-xs text-on-surface-variant"></p>' : ''}
+          </div>
+          <div class="flex flex-col items-end gap-3">
+            ${coreStatus}
+            ${(data.core.status === 'update_available' || data.core.status === 'not_installed') ? `<button id="modal-update-core-btn" class="ui-button ui-button-accent ui-button-sm">${t('update_now')}</button>` : ''}
+            <a id="modal-core-ui-releases" class="ui-button ui-button-sm" href="https://github.com/larrriiin/zapret-ui/releases/latest" target="_blank" rel="noopener noreferrer" ${coreRequiresUi && !data.ui.available ? '' : 'hidden'}>${t('core_update_ui_download')}</a>
+          </div>
+        </div>
       </div>
+
+      <button id="modal-close-btn" class="ui-button mt-4 w-full shrink-0">
+        ${t('close')}
+      </button>
     </div>
   `;
   const coreCandidate = modal.querySelector('#modal-core-candidate');
@@ -331,6 +336,7 @@ function showDualUpdateModal(data, manual = false) {
   currentUpdateObject = data.ui.updateObj;
   document.body.appendChild(modal);
   mountTelegramUpdate(modal, data.telegram);
+  mountTunnelUpdates(modal.querySelector('#update-components'), data);
 
   modal.querySelector('#modal-close-btn')?.addEventListener('click', () => modal.remove());
   modal.querySelector('#modal-update-ui-btn')?.addEventListener('click', async (e) => {
@@ -365,17 +371,20 @@ async function collectUpdateInfo(useProxy, customProxy) {
   ]);
   const uiLocalVersion = uiLocal.status === 'fulfilled' ? uiLocal.value : t('warp_unknown');
   const coreLocalVersion = coreLocal.status === 'fulfilled' ? coreLocal.value : null;
-  const [uiResult, coreResult, telegramResult] = await Promise.allSettled([
+  const [uiResult, coreResult, telegramResult, tunnelsResult] = await Promise.allSettled([
     checkUIUpdate(useProxy, customProxy),
     invoke('get_core_update_info', { useProxy, customProxy }),
     checkTelegramUpdate(),
+    invoke('check_tunnel_updates', getTunnelUpdateOptions()),
   ]);
   const telegram = telegramResult.status === 'fulfilled' ? telegramResult.value : null;
+  const tunnels = applyTunnelUpdatePreferences(tunnelsResult.status === 'fulfilled' ? tunnelsResult.value : null);
   const uiUpdate = uiResult.status === 'fulfilled' ? uiResult.value : null;
   const coreInfo = coreResult.status === 'fulfilled' ? coreResult.value : { status: 'unknown', currentVersion: coreLocalVersion };
   const hasUIUpdate = Boolean(uiUpdate);
   const hasCoreUpdate = coreInfo.status === 'update_available' || coreInfo.status === 'not_installed';
   if (shouldSurfaceUpdateCheckFailure({ hasUIUpdate, hasCoreUpdate, hasTelegramUpdate: Boolean(telegram?.available),
+    hasTunnelUpdate: Boolean(tunnels.warp?.available || tunnels.wiresock?.available),
     coreRequiresUiUpdate: coreInfo.status === 'requires_ui_update',
     uiFailed: uiResult.status === 'rejected', coreFailed: coreResult.status === 'rejected' })) {
     throw uiResult.reason || coreResult.reason;
@@ -385,6 +394,7 @@ async function collectUpdateInfo(useProxy, customProxy) {
     // A missing core is actionable in the manual dialog, but isn't an update notification.
     core: { available: hasCoreUpdate, current: coreInfo.currentVersion || null, latest: coreInfo.stableVersion, minUiVersion: coreInfo.minUiVersion, status: coreInfo.status, error: coreInfo.status === 'unknown' || coreInfo.status === 'not_installed' },
     telegram,
+    ...tunnels,
   };
 }
 
@@ -570,6 +580,7 @@ function initCoreRollback() {
 export function initUpdates() {
   if (updatesInitialized) return;
   updatesInitialized = true;
+  initTunnelUpdatePreferences();
   const openRequested = async () => {
     if (await invoke('take_update_open_request')) {
       if (latestUpdateData) showDualUpdateModal(latestUpdateData, true);

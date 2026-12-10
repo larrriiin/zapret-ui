@@ -164,6 +164,7 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
   });
   dropdown.init();
   const setupDialog = $('wiresock-setup-dialog');
+  const setupCancel = $('wiresock-setup-cancel');
   const statusDialog = $('wiresock-status-dialog');
   const removeDialog = $('wiresock-remove-dialog');
   document.body.append(removeDialog);
@@ -186,6 +187,7 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
   let error = '';
   let profileError = '';
   let busy = '';
+  let cancellation = null;
   let loadingStatus = null;
   let loadingProfiles = null;
   let setupSaving = false;
@@ -263,17 +265,18 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     $('warp-card-controls').inert = false;
     $('warp-card-initializing').hidden = true;
     const canStop = tunnelActive();
-    const transitioning = busy === 'connecting' || busy === 'disconnecting';
-    const state = transitioning ? busy : status.state || (status.error ? 'error' : 'detecting');
+    const connecting = busy === 'connecting' || busy === 'applying' || (!busy && status.state === 'connecting');
+    const disconnecting = Boolean(cancellation) || busy === 'disconnecting' || (!busy && status.state === 'disconnecting');
+    const state = disconnecting ? 'disconnecting' : connecting ? 'connecting' : status.state || (status.error ? 'error' : 'detecting');
     $('warp-state').textContent = t(state === 'detecting' ? 'warp_detecting' : `warp_state_${state}`);
     $('warp-card').dataset.state = state;
-    const locked = Boolean(busy || warpBusy);
+    const locked = Boolean(busy || warpBusy || disconnecting);
     const profile = selectedProfile();
-    $('wiresock-connect-label').textContent = t(transitioning ? `warp_state_${busy}`
-      : busy === 'applying' ? 'wiresock_setup_applying'
+    $('wiresock-connect-label').textContent = t(disconnecting ? 'warp_state_disconnecting'
+      : connecting ? 'warp_cancel_connect'
       : busy === 'setup' ? 'wiresock_setup_checking' : canStop ? 'warp_disconnect' : 'warp_connect');
-    $('wiresock-connect').dataset.action = canStop ? 'stop' : 'start';
-    $('wiresock-connect').disabled = locked || (!canStop && (!profile || status.state !== 'disconnected'));
+    $('wiresock-connect').dataset.action = canStop && !connecting ? 'stop' : 'start';
+    $('wiresock-connect').disabled = disconnecting || (!connecting && (locked || (!canStop && (!profile || status.state !== 'disconnected'))));
     dropdown.render(profiles.map(item => [item.name, item.name, profileDate(item), !item.imported || status.state === 'disconnected']), selected, locked || !profiles.length);
     const names = profiles.map(item => item.name);
     const signature = JSON.stringify(names);
@@ -328,8 +331,33 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     busy = operation;
     error = '';
     renderHome();
-    try { await run(); } catch (reason) { error = errorKey(reason, fallback); }
-    finally { busy = ''; renderHome(); }
+    try { await run(); } catch (reason) { if (!cancellation) error = errorKey(reason, fallback); }
+    finally {
+      if (cancellation) {
+        await cancellation;
+        cancellation = null;
+      }
+      busy = '';
+      renderHome();
+    }
+  }
+
+  async function stopConnection() {
+    try {
+      const report = await invoke('disconnect_wiresock');
+      await loadingStatus;
+      status = report;
+    } catch (reason) {
+      await loadStatus();
+      throw reason;
+    }
+  }
+
+  function cancelConnection() {
+    if (cancellation) return;
+    error = '';
+    cancellation = stopConnection().catch(reason => { error = errorKey(reason, 'wiresock_disconnect_failed'); });
+    renderHome();
   }
 
   function renderSetup(settings) {
@@ -359,6 +387,8 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
   }
 
   async function acceptConnection(report, request) {
+    await loadingStatus;
+    if (cancellation) return;
     status = report;
     selected = request.profile;
     lastConnected = request.profile;
@@ -378,8 +408,10 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     try {
       await acceptConnection(await invoke('reconnect_wiresock', request), request);
     } catch (reason) {
-      await loadStatus();
-      if (tunnelActive() && profiles.some(item => item.name === status.profile)) selected = status.profile;
+      if (!cancellation) {
+        await loadStatus();
+        if (tunnelActive() && profiles.some(item => item.name === status.profile)) selected = status.profile;
+      }
       throw errorKey(reason, 'wiresock_connect_failed');
     }
   }
@@ -388,7 +420,10 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     appState.pendingRestart = false;
     updateRestartBanner();
     if (result.status) await acceptConnection(result.status, request);
-    else error = errorKey(result.connection_error, 'wiresock_connect_failed');
+    else if (!cancellation) {
+      await loadStatus();
+      if (!cancellation) error = errorKey(result.connection_error, 'wiresock_connect_failed');
+    }
   }
 
   $('wiresock-setup').addEventListener('click', async () => {
@@ -397,21 +432,35 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     const request = setupRequest;
     const controls = ['wiresock-setup', 'wiresock-setup-skip', 'wiresock-setup-close'];
     controls.forEach(id => { $(id).disabled = true; });
+    setupCancel.hidden = false;
     renderMessage('wiresock-setup-error', '');
     renderMessage('wiresock-setup-progress', 'wiresock_setup_applying');
     try {
       const result = await invoke('apply_wiresock_setup', { confirmed: true, request }, { wiresock_setup: request });
       await finishSetup(result, request);
-      setupDialog.close('connected');
+      setupDialog.close(cancellation ? 'cancel' : 'connected');
     } catch (reason) {
+      if (cancellation) {
+        setupDialog.close('cancel');
+        return;
+      }
+      setupCancel.hidden = true;
       renderMessage('wiresock-setup-error', errorKey(reason, 'wiresock_setup_write'));
       try { renderSetup(await invoke('get_wiresock_setup')); }
       catch { /* Keep the original result visible. */ }
     } finally {
       setupSaving = false;
+      setupCancel.hidden = true;
+      setupCancel.disabled = false;
       renderMessage('wiresock-setup-progress', '');
       controls.forEach(id => { $(id).disabled = false; });
     }
+  });
+  setupCancel.addEventListener('click', () => {
+    if (!setupSaving || cancellation) return;
+    setupCancel.disabled = true;
+    renderMessage('wiresock-setup-progress', 'warp_state_disconnecting');
+    cancelConnection();
   });
   setupDialog.addEventListener('cancel', event => { if (setupSaving) event.preventDefault(); });
 
@@ -486,10 +535,12 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     }, 'wiresock_delete_failed');
   }
   $('wiresock-connect').addEventListener('click', () => {
+    if (busy === 'connecting' || busy === 'applying') {
+      cancelConnection();
+      return;
+    }
     if (tunnelActive()) {
-      void action('disconnecting', async () => {
-        status = await invoke('disconnect_wiresock');
-      }, 'wiresock_disconnect_failed');
+      void action('disconnecting', stopConnection, 'wiresock_disconnect_failed');
       return;
     }
     const profile = selectedProfile();
@@ -500,7 +551,12 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
       busy = 'connecting';
       renderHome();
       const { profile, generated } = request;
-      await acceptConnection(await invoke('connect_wiresock', { profile, generated }), request);
+      try {
+        await acceptConnection(await invoke('connect_wiresock', { profile, generated }), request);
+      } catch (reason) {
+        if (!cancellation) await loadStatus();
+        throw reason;
+      }
     }, 'wiresock_connect_failed');
   });
   const checkStatus = () => action('refresh', async () => {

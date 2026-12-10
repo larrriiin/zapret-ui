@@ -172,7 +172,15 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
           if (command === 'get_core_update_info') return { status: 'update_available', currentVersion: '1.10', stableVersion: '1.12' };
           if (command === 'get_telegram_status') return { installed: true, version: '1.10.3' };
           if (command === 'check_telegram_update') return { installed: true, current: '1.10.3', latest: '2.1', available: true };
+          if (command === 'check_tunnel_updates') {
+            window.tunnelUpdateOptions = args;
+            return window.tunnelUpdates;
+          }
           return original(command, args);
+        };
+        window.tunnelUpdates = {
+          warp: { current: '2026.8.2115.0', latest: '2026.9.4083.0', available: true, status: 'update_available' },
+          wiresock: { current: '3.8.1.1', latest: '3.8.2.1', available: true, status: 'update_available' },
         };
         window.__TAURI__.updater = { check: async () => ({ version: '27.1' }) };
         const { checkForUpdates } = await import('/features/updates.js');
@@ -184,15 +192,81 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
       assert.match(await page.locator('#update-modal').textContent(), /27\.1/);
       assert.match(await page.locator('#update-modal').textContent(), /1\.12/);
       assert.match(await page.locator('#update-modal').textContent(), /2\.1/);
+      const warpUpdate = page.locator('[data-update-client="warp"]');
+      const wireUpdate = page.locator('[data-update-client="wiresock"]');
+      assert.equal(await warpUpdate.locator('[data-current]').textContent(), 'v2026.8.2115.0');
+      assert.equal(await warpUpdate.locator('[data-latest]').textContent(), 'v2026.9.4083.0');
+      assert.equal(await wireUpdate.locator('[data-latest]').textContent(), 'v3.8.2.1');
+      assert.match(await warpUpdate.locator('a').getAttribute('href'), /^https:\/\/developers\.cloudflare\.com\//);
+      assert.match(await wireUpdate.locator('a').getAttribute('href'), /^https:\/\/wiresock\.net\//);
+      assert.equal(await page.locator('#update-components > .ui-update-row').count(), 5);
+      for (const row of [warpUpdate, wireUpdate]) {
+        assert.equal(await row.locator('.ui-update-status[data-available="true"]').isVisible(), true);
+        assert.equal(await row.locator('a.ui-button-primary').isVisible(), true);
+      }
+      assert.equal(await page.locator('#update-modal .ui-dialog-surface').evaluate(el => el.scrollWidth > el.clientWidth), false);
+      assert.equal(await page.locator('#modal-close-btn').evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        return bounds.top >= 0 && bounds.bottom <= innerHeight;
+      }), true);
       if (process.env.QA_SCREENSHOTS_DIR) {
         await page.screenshot({ path: join(process.env.QA_SCREENSHOTS_DIR, `updates-modal-${variant.lang}-${variant.width}.png`) });
       }
       await page.locator('#modal-close-btn').click();
       await page.evaluate(async () => { const { checkForUpdates } = await import('/features/updates.js'); await checkForUpdates(false); });
       assert.equal(await page.locator('#update-modal').count(), 0, 'Same background check must not repeatedly reopen the modal');
-      await page.evaluate(async () => { const { checkForUpdates } = await import('/features/updates.js'); await checkForUpdates(true); });
+      await page.evaluate(async () => {
+        window.tunnelUpdates.warp = null;
+        window.tunnelUpdates.wiresock = { current: '3.8.1.1', available: false, status: 'unknown' };
+        const { checkForUpdates } = await import('/features/updates.js');
+        await checkForUpdates(true);
+      });
       assert.equal(await page.locator('#update-modal').isVisible(), true, 'Manual check always opens detailed results');
+      assert.equal(await warpUpdate.count(), 0, 'Uninstalled clients do not have an update row');
+      assert.match(await wireUpdate.locator('[data-status]').textContent(), /Не удалось проверить обновления|Could not check for updates/);
+      assert.equal(await wireUpdate.locator('a').isVisible(), false);
       await page.locator('#modal-close-btn').click();
+
+      await page.evaluate(async () => {
+        const { initTunnelUpdatePreferences } = await import('/features/tunnel-updates.js');
+        initTunnelUpdatePreferences();
+        window.tunnelUpdates.warp = { current: '2026.8.2115.0', latest: '2026.9.4083.0', available: true, status: 'update_available' };
+        window.tunnelUpdates.wiresock = { current: '3.8.1.1', latest: '3.8.2.1', available: true, status: 'update_available' };
+      });
+      await page.locator('#nav-settings').click();
+      const warpUpdatesSwitch = page.locator('#warp-settings-updates');
+      const wireUpdatesSwitch = page.locator('#wiresock-settings-updates');
+      await warpUpdatesSwitch.waitFor({ state: 'visible' });
+      assert.equal(await warpUpdatesSwitch.getAttribute('aria-checked'), 'true');
+      assert.equal(await wireUpdatesSwitch.getAttribute('aria-checked'), 'true');
+      await warpUpdatesSwitch.focus();
+      await page.keyboard.press('Space');
+      assert.equal(await warpUpdatesSwitch.getAttribute('aria-checked'), 'false');
+      assert.equal(await wireUpdatesSwitch.getAttribute('aria-checked'), 'true');
+      await page.evaluate(async () => {
+        const { checkForUpdates } = await import('/features/updates.js');
+        await checkForUpdates(true);
+      });
+      assert.deepEqual(await page.evaluate(() => window.tunnelUpdateOptions), { checkWarp: false, checkWiresock: true });
+      assert.match(await warpUpdate.locator('[data-status]').textContent(), /Проверка отключена|Update checks disabled/);
+      assert.equal(await warpUpdate.locator('a').isVisible(), false);
+      assert.equal(await wireUpdate.locator('a').isVisible(), true);
+      await page.locator('#modal-close-btn').click();
+      await wireUpdatesSwitch.click();
+      await page.evaluate(async () => {
+        const { checkForUpdates } = await import('/features/updates.js');
+        await checkForUpdates(true);
+      });
+      assert.deepEqual(await page.evaluate(() => window.tunnelUpdateOptions), { checkWarp: false, checkWiresock: false });
+      assert.equal(await wireUpdate.locator('a').isVisible(), false);
+      await page.locator('#modal-close-btn').click();
+      await warpUpdatesSwitch.click();
+      await wireUpdatesSwitch.click();
+      await page.evaluate(async () => {
+        const { showSection } = await import('/features/navigation.js');
+        showSection('warp-settings');
+      });
+      await page.locator('#section-warp-settings').waitFor({ state: 'visible' });
       if (process.env.QA_SCREENSHOTS_DIR) {
         await mkdir(process.env.QA_SCREENSHOTS_DIR, { recursive: true });
         await page.locator('#warp-page-title').scrollIntoViewIfNeeded();
@@ -235,6 +309,16 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
         const connect = ({ profile: name, generated }) => {
           const profile = window.wire.profiles.find(item => item.name === name);
           if (!profile || generated !== (Boolean(profile.file_source) && !profile.imported)) throw 'wiresock_profile_missing';
+          if (window.wire.holdConnection) {
+            window.wire.state = 'connecting';
+            return new Promise((resolve, reject) => {
+              window.wire.finishConnection = report => {
+                if (typeof report === 'string') reject(report);
+                else if (report) resolve(report);
+                else reject('wiresock_connect_cancelled');
+              };
+            });
+          }
           profile.imported = true;
           window.wire.state = 'connected'; window.wire.active = name;
           window.wire.connectedWithSplit = window.wire.splitTunneling;
@@ -276,7 +360,7 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
           }
           if (command === 'get_wiresock_setup') {
             wire.checks++;
-            return { domains: wire.applied ? 0 : 11, hosts: wire.applied ? 0 : 4, ipset: wire.applied ? 0 : 17, ipset_mode: 'loaded', restart_pending: wire.restartPending };
+            return { domains: wire.applied && !wire.requireSetup ? 0 : 11, hosts: wire.applied ? 0 : 4, ipset: wire.applied ? 0 : 17, ipset_mode: 'loaded', restart_pending: wire.restartPending };
           }
           if (command === 'apply_wiresock_setup') {
             if (!args.confirmed) throw 'wiresock_setup_confirmation';
@@ -287,7 +371,8 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
               throw 'wiresock_zapret_restart_failed';
             }
             wire.restartPending = false;
-            return { status: connect(args.request) };
+            try { return { status: await connect(args.request) }; }
+            catch (reason) { return { connection_error: reason }; }
           }
           if (command === 'connect_wiresock') {
             wire.connections++;
@@ -298,7 +383,12 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
             wire.reconnections++;
             return connect(args);
           }
-          if (command === 'disconnect_wiresock') { wire.state = 'disconnected'; wire.active = null; return status(); }
+          if (command === 'disconnect_wiresock') {
+            if (wire.holdConnection) await new Promise(resolve => { wire.finishDisconnect = resolve; });
+            wire.state = 'disconnected';
+            wire.active = null;
+            return status();
+          }
           if (command === 'import_wiresock_profile') {
             wire.profiles.push({ name: 'Imported profile', file_source: null, imported: true, created_at: 1784563200 });
             return 'Imported profile';
@@ -517,6 +607,57 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
       assert.equal(await page.evaluate(() => window.wire.checks), 5);
       assert.equal(await page.evaluate(() => window.wire.connectedWithSplit), false);
       assert.deepEqual(await page.evaluate(() => window.wire.global.applications.disallowed), ['C:\\Games\\Steam\\steam.exe']);
+      const cancelLabel = variant.lang === 'ru' ? 'Отменить подключение' : 'Cancel connection';
+      const cancelConnection = page.getByRole('button', { name: cancelLabel, exact: true });
+      await connectWireSock.click();
+      await connectWireSock.and(page.locator('[data-action="start"]:enabled')).waitFor();
+      await profileTrigger.click();
+      await homeProfile.click();
+      await page.evaluate(() => { window.wire.holdConnection = true; });
+      await connectWireSock.click();
+      await page.waitForFunction(() => window.wire.state === 'connecting');
+      await cancelConnection.click();
+      await page.waitForFunction(() => typeof window.wire.finishDisconnect === 'function');
+      assert.equal(await connectWireSock.isDisabled(), true);
+      // A late successful reply to connect must not override the disconnect or update the last profile.
+      await page.evaluate(() => window.wire.finishConnection({ installed: true, state: 'connected', profile: 'Home VPN' }));
+      await page.evaluate(() => window.wire.finishDisconnect());
+      await connectWireSock.and(page.locator('[data-action="start"]:enabled')).waitFor();
+      assert.equal(await page.locator('#wiresock-error').isVisible(), false);
+      assert.equal(await page.evaluate(() => localStorage.getItem('zapret.wiresock.lastConnected')), activeProfile);
+
+      await connectWireSock.click();
+      await page.waitForFunction(() => window.wire.state === 'connecting');
+      await page.evaluate(() => {
+        window.wire.finishConnection('wiresock_timeout');
+        window.wire.holdConnection = false;
+      });
+      await page.locator('#wiresock-error').waitFor();
+      await cancelConnection.click();
+      await connectWireSock.and(page.locator('[data-action="start"]:enabled')).waitFor();
+      assert.equal(await page.locator('#wiresock-error').isVisible(), false);
+
+      await page.evaluate(() => {
+        window.wire.holdConnection = true;
+        window.wire.requireSetup = true;
+        window.wire.finishDisconnect = null;
+      });
+      await connectWireSock.click();
+      await page.locator('#wiresock-setup').click();
+      await page.waitForFunction(() => window.wire.state === 'connecting');
+      await cancelConnection.click();
+      await page.waitForFunction(() => typeof window.wire.finishDisconnect === 'function');
+      await page.evaluate(() => {
+        window.wire.finishConnection();
+        window.wire.finishDisconnect();
+        window.wire.holdConnection = false;
+        window.wire.requireSetup = false;
+      });
+      await page.locator('#wiresock-setup-dialog').waitFor({ state: 'hidden' });
+      await connectWireSock.and(page.locator('[data-action="start"]:enabled')).waitFor();
+      assert.equal(await page.locator('#wiresock-error').isVisible(), false);
+      await connectWireSock.click();
+      await connectWireSock.and(page.locator('[data-action="stop"]:enabled')).waitFor();
       await page.locator('#aux-provider-warp').click();
       assert.equal(await page.locator('#warp-connect').isVisible(), true);
       assert.equal(await page.locator('#wiresock-panel').isVisible(), false);

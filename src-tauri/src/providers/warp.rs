@@ -199,7 +199,18 @@ pub(super) fn run_with_success_codes(
     Ok(stdout.trim().to_owned())
 }
 
-pub(super) fn run_output(mut command: Command, timeout: Duration) -> Result<std::process::Output> {
+pub(super) fn run_output(command: Command, timeout: Duration) -> Result<std::process::Output> {
+    run_output_until(command, timeout, || false)
+}
+
+pub(super) fn run_output_until(
+    mut command: Command,
+    timeout: Duration,
+    cancelled: impl Fn() -> bool,
+) -> Result<std::process::Output> {
+    if cancelled() {
+        return Err(WarpError::new("warp_cancelled", ""));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -224,7 +235,7 @@ pub(super) fn run_output(mut command: Command, timeout: Duration) -> Result<std:
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < timeout => {
+            Ok(None) if !cancelled() && started.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(30))
             }
             other => {
@@ -232,7 +243,12 @@ pub(super) fn run_output(mut command: Command, timeout: Duration) -> Result<std:
                 let _ = child.wait();
                 let _ = stdout.join();
                 let _ = stderr.join();
-                return Err(WarpError::new("warp_timeout", format!("{other:?}")));
+                let code = if cancelled() {
+                    "warp_cancelled"
+                } else {
+                    "warp_timeout"
+                };
+                return Err(WarpError::new(code, format!("{other:?}")));
             }
         }
     };

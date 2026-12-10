@@ -203,6 +203,7 @@ async fn apply_restart_connect(
     temporary_strategy: Option<String>,
 ) -> Result<AppliedSetup, String> {
     request.validate()?;
+    let generation = super::connection_generation();
     let setup_app = app.clone();
     let selected_strategy = request.strategy;
     tauri::async_runtime::spawn_blocking(move || {
@@ -275,7 +276,9 @@ async fn apply_restart_connect(
     .await
     .map_err(|_| WRITE_ERROR.to_string())??;
     Ok(
-        match super::connect_wiresock(app, request.profile, request.generated).await {
+        match super::connect_profile(&app, request.profile, request.generated, false, generation)
+            .await
+        {
             Ok(status) => AppliedSetup {
                 status: Some(status),
                 connection_error: None,

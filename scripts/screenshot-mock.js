@@ -1,8 +1,10 @@
 // Mock Tauri IPC surface and demo state for automated screenshot generation.
 // This file runs exclusively during screenshot generation and does not affect production.
 import appPackage from '../package.json';
-import stableCore from '../core-channel/stable.json';
 import telegramModule from '../src-tauri/telegram-module.json';
+
+const demoCoreVersion = '2.0.0';
+const demoWireSock = { installed: true, version: '3.8.2.1' };
 
 localStorage.setItem('zapret_lang', 'ru');
 localStorage.setItem('zapret_theme', 'zapret');
@@ -272,16 +274,22 @@ window.__TAURI__ = {
           return appPackage.version;
         case 'get_local_version_cmd':
         case 'get_core_version_cmd':
-          return stableCore.version;
+          return demoCoreVersion;
         case 'get_core_update_info':
         case 'check_core_update':
-          return { status: 'up_to_date', currentVersion: stableCore.version, stableVersion: stableCore.version };
+          return { status: 'up_to_date', currentVersion: demoCoreVersion, stableVersion: demoCoreVersion };
         case 'get_core_installation_state':
           return {
-            currentVersion: stableCore.version,
-            previousVersion: '1.10.3',
+            currentVersion: demoCoreVersion,
+            previousVersion: '1.10.4',
             rollbackAvailable: true,
           };
+        case 'get_tunnel_installations':
+          return { warp: true, wiresock: true };
+        case 'get_wiresock_installation':
+          return demoWireSock;
+        case 'get_wiresock_status':
+          return { ...demoWireSock, state: 'disconnected', split_tunneling: true };
         case 'get_warp_status':
           return {
             installed: true,

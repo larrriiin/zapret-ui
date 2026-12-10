@@ -1,10 +1,14 @@
-use super::warp::{self, WarpError};
+use super::{
+    file_version,
+    warp::{self, WarpError},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::{OsStr, OsString},
     net::IpAddr,
     path::{Path, PathBuf},
     process::{Command, Output},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, UNIX_EPOCH},
 };
 use tauri::Manager;
@@ -14,6 +18,7 @@ pub mod setup;
 pub(crate) mod split;
 
 pub(super) static SWITCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static DISCONNECT_GENERATION: AtomicU64 = AtomicU64::new(0);
 const CLI: &str = "wiresock-connect-cli.exe";
 const PROGRAMS: [&str; 2] = ["WireSock Secure Connect", "WireSock Secure Connect Pro"];
 
@@ -45,8 +50,9 @@ pub(crate) fn is_installed() -> bool {
 
 #[derive(Serialize)]
 pub struct Installation {
-    installed: bool,
-    version: Option<String>,
+    pub(super) installed: bool,
+    pub(super) version: Option<String>,
+    pub(super) pro: bool,
 }
 
 #[tauri::command]
@@ -55,6 +61,10 @@ pub fn get_wiresock_installation() -> Installation {
     let cli = locate();
     Installation {
         installed: app.is_some() || cli.is_some(),
+        pro: app.as_ref().or(cli.as_ref()).is_some_and(|path| {
+            path.components()
+                .any(|part| part.as_os_str() == OsStr::new(PROGRAMS[1]))
+        }),
         version: app
             .as_deref()
             .and_then(file_version)
@@ -62,61 +72,19 @@ pub fn get_wiresock_installation() -> Installation {
     }
 }
 
-#[cfg(windows)]
-fn file_version(path: &Path) -> Option<String> {
-    use std::{mem::size_of, os::windows::ffi::OsStrExt, ptr};
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
-    };
-
-    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut handle = 0;
-    // The UTF-16 filename is terminated. Version queries use the buffers sized by Windows.
-    unsafe {
-        let size = GetFileVersionInfoSizeW(path.as_ptr(), &mut handle);
-        if size == 0 {
-            return None;
-        }
-        let mut version = vec![0u8; size as usize];
-        if GetFileVersionInfoW(path.as_ptr(), 0, size, version.as_mut_ptr().cast()) == 0 {
-            return None;
-        }
-        let root = [b'\\' as u16, 0];
-        let mut value = ptr::null_mut();
-        let mut length = 0;
-        if VerQueryValueW(
-            version.as_ptr().cast(),
-            root.as_ptr(),
-            &mut value,
-            &mut length,
-        ) == 0
-            || value.is_null()
-            || (length as usize) < size_of::<VS_FIXEDFILEINFO>()
-        {
-            return None;
-        }
-        let info = value.cast::<VS_FIXEDFILEINFO>().read_unaligned();
-        (info.dwSignature == 0xfeef04bd).then(|| {
-            format!(
-                "{}.{}.{}.{}",
-                info.dwFileVersionMS >> 16,
-                info.dwFileVersionMS & 0xffff,
-                info.dwFileVersionLS >> 16,
-                info.dwFileVersionLS & 0xffff
-            )
-        })
-    }
-}
-
-#[cfg(not(windows))]
-fn file_version(_path: &Path) -> Option<String> {
-    None
-}
-
 async fn cli_output(
     path: &Path,
     args: Vec<OsString>,
     seconds: u64,
+) -> Result<Output, &'static str> {
+    cli_output_until(path, args, seconds, || false).await
+}
+
+async fn cli_output_until(
+    path: &Path,
+    args: Vec<OsString>,
+    seconds: u64,
+    cancelled: impl Fn() -> bool + Send + 'static,
 ) -> Result<Output, &'static str> {
     let mut command = Command::new(path);
     // The CLI normally localizes its headings to the Windows UI language.
@@ -128,16 +96,14 @@ async fn cli_output(
             "false",
         );
     tauri::async_runtime::spawn_blocking(move || {
-        warp::run_output(command, Duration::from_secs(seconds))
+        warp::run_output_until(command, Duration::from_secs(seconds), cancelled)
     })
     .await
     .map_err(|_| "wiresock_cli_failed")?
-    .map_err(|error| {
-        if error.code == "warp_timeout" {
-            "wiresock_timeout"
-        } else {
-            "wiresock_cli_failed"
-        }
+    .map_err(|error| match error.code.as_str() {
+        "warp_cancelled" => "wiresock_connect_cancelled",
+        "warp_timeout" => "wiresock_timeout",
+        _ => "wiresock_cli_failed",
     })
 }
 
@@ -249,10 +215,17 @@ fn status_result(
     }
 }
 
-async fn wait_for_state(path: &Path, target: State) -> Option<WireSockStatus> {
+async fn wait_for_state(
+    path: &Path,
+    target: State,
+    cancelled: impl Fn() -> bool,
+) -> Option<WireSockStatus> {
     for attempt in 0..5 {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        if cancelled() {
+            return None;
         }
         if let Ok(report) = status(path).await {
             if report.state == Some(target) {
@@ -622,7 +595,7 @@ pub async fn connect_wiresock(
     profile: String,
     generated: bool,
 ) -> Result<WireSockStatus, &'static str> {
-    connect_profile(&app, profile, generated, false).await
+    connect_profile(&app, profile, generated, false, connection_generation()).await
 }
 
 #[tauri::command]
@@ -631,7 +604,11 @@ pub async fn reconnect_wiresock(
     profile: String,
     generated: bool,
 ) -> Result<WireSockStatus, &'static str> {
-    connect_profile(&app, profile, generated, true).await
+    connect_profile(&app, profile, generated, true, connection_generation()).await
+}
+
+fn connection_generation() -> u64 {
+    DISCONNECT_GENERATION.load(Ordering::Acquire)
 }
 
 async fn connect_profile(
@@ -639,6 +616,7 @@ async fn connect_profile(
     profile: String,
     generated: bool,
     reconnect: bool,
+    generation: u64,
 ) -> Result<WireSockStatus, &'static str> {
     if !valid_profile_name(&profile)
         || split::global::is_runtime_profile(&profile)
@@ -648,6 +626,10 @@ async fn connect_profile(
     }
     let path = locate().ok_or("wiresock_not_installed")?;
     let _switch = SWITCH.lock().await;
+    let cancelled = move || connection_generation() != generation;
+    if cancelled() {
+        return Err("wiresock_connect_cancelled");
+    }
     let before = status(&path).await?.state;
     if reconnect && !matches!(before, Some(State::Connected | State::Connecting)) {
         return Err("wiresock_connect_failed");
@@ -691,16 +673,25 @@ async fn connect_profile(
         }
         profile = split::global::profile_for_connection(app, &path, &profile, global_rules).await?;
     }
+    if cancelled() {
+        return Err("wiresock_connect_cancelled");
+    }
     warp::stop_for_wiresock().await?;
-    cli(
+    let output = cli_output_until(
         &path,
         vec!["connect".into(), profile.into(), "-exit".into()],
         30,
+        cancelled,
     )
     .await?;
-    let mut report = wait_for_state(&path, State::Connected)
-        .await
-        .ok_or("wiresock_connect_failed")?;
+    if !output.status.success() {
+        return Err("wiresock_cli_failed");
+    }
+    let report = wait_for_state(&path, State::Connected, cancelled).await;
+    if cancelled() {
+        return Err("wiresock_connect_cancelled");
+    }
+    let mut report = report.ok_or("wiresock_connect_failed")?;
     split::global::describe(app, &mut report);
     Ok(report)
 }
@@ -715,7 +706,7 @@ async fn disconnect(path: &Path) -> Result<WireSockStatus, &'static str> {
         // The documented command waits until the active tunnel is down.
         return Ok(disconnected_status());
     }
-    if let Some(report) = wait_for_state(path, State::Disconnected).await {
+    if let Some(report) = wait_for_state(path, State::Disconnected, || false).await {
         return Ok(report);
     }
     Err("wiresock_disconnect_failed")
@@ -742,6 +733,9 @@ fn reports_disconnected(output: &str) -> bool {
 #[tauri::command]
 pub async fn disconnect_wiresock(app: tauri::AppHandle) -> Result<WireSockStatus, &'static str> {
     let path = locate().ok_or("wiresock_not_installed")?;
+    // Interrupt connect -exit before taking the gate. The service keeps its
+    // own connection, so still send disconnect after the CLI has stopped.
+    DISCONNECT_GENERATION.fetch_add(1, Ordering::AcqRel);
     let _switch = SWITCH.lock().await;
     let report = disconnect(&path).await?;
     let _ = split::global::cleanup(&app, &path).await;

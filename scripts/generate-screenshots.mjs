@@ -97,6 +97,9 @@ const screens = [
         const { showSection } = await import('/features/navigation.js');
         showSection('home');
       });
+      await page.locator('#aux-provider-warp').waitFor({ state: 'visible' });
+      await page.locator('#aux-provider-wiresock').waitFor({ state: 'visible' });
+      await page.locator('#version-display').filter({ hasText: /^v2\.0\.0$/ }).waitFor({ state: 'visible' });
       await page.waitForTimeout(250);
     },
   },

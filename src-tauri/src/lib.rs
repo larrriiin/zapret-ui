@@ -4836,6 +4836,7 @@ pub fn run() {
             providers::warp::profile::reveal_warp_profile,
             providers::wiresock::get_wiresock_status,
             providers::wiresock::get_wiresock_installation,
+            providers::updates::check_tunnel_updates,
             providers::wiresock::installer::install_wiresock,
             providers::wiresock::list_wiresock_profiles,
             providers::wiresock::split::get_wiresock_split_rules,

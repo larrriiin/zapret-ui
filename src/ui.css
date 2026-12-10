@@ -88,6 +88,13 @@ input.ui-check[type="checkbox"] { border-radius: 4px; }
 .ui-dialog { width: min(576px, calc(100vw - 32px)); margin: auto; }
 .ui-dialog.ui-dialog-wide { width:min(760px, calc(100vw - 32px)); }
 .ui-dialog::backdrop, .ui-overlay { background: rgb(0 0 0 / .65); backdrop-filter: blur(8px); }
+.ui-update-row {
+  min-width: 0; padding: 16px; border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-panel);
+  background: color-mix(in srgb, var(--color-on-surface) 5%, transparent);
+}
+.ui-update-status { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--color-on-surface-variant); }
+.ui-update-status[data-available="true"] { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--color-primary) 20%, transparent); color: var(--color-primary); }
 .ui-progress { appearance: none; display: block; width: 100%; height: 6px; margin: 12px 0; border: 0; border-radius: 4px; overflow: hidden; background: var(--color-surface-container-highest); accent-color: var(--color-primary); }
 .ui-progress::-webkit-progress-bar { background: var(--color-surface-container-highest); border-radius: 4px; }
 .ui-progress::-webkit-progress-value { background: var(--color-primary); border-radius: 4px; }

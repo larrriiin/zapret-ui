@@ -53,6 +53,10 @@ test('a core compatibility requirement is shown even if the UI updater is unavai
   assert.equal(coreUiRequirementError('networking failed'), null);
 });
 
+test('a tunnel update is shown even if a separate update endpoint fails', () => {
+  assert.equal(shouldSurfaceUpdateCheckFailure({ hasTunnelUpdate: true, coreFailed: true }), false);
+});
+
 test('background update checks never resolve or use the built-in proxy', async () => {
   const updaterCalls = [];
   const invokeCalls = [];
@@ -74,6 +78,7 @@ test('background update checks never resolve or use the built-in proxy', async (
           if (command === 'get_local_version_cmd') return '1.10.2';
           if (command === 'get_core_update_info') throw new Error('offline');
           if (command === 'get_telegram_status') return { installed: false };
+          if (command === 'check_tunnel_updates') return { warp: null, wiresock: null };
           if (command === 'get_update_proxy') throw new Error('background check requested proxy');
           throw new Error(`Unexpected command: ${command}`);
         },
@@ -95,6 +100,7 @@ test('background update checks never resolve or use the built-in proxy', async (
     { command: 'get_local_version_cmd', args: undefined },
     { command: 'get_core_update_info', args: { useProxy: false, customProxy: null } },
     { command: 'get_telegram_status', args: undefined },
+    { command: 'check_tunnel_updates', args: { checkWarp: true, checkWiresock: true } },
   ]);
 });
 
