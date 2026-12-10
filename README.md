@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="https://github.com/larrriiin/zapret-ui/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/larrriiin/zapret-ui?display_name=tag&sort=date"></a>
-  <a href="https://github.com/larrriiin/zapret-ui/releases"><img alt="Installer downloads (.exe and .msi)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Flarrriiin%2Fzapret-ui%2Fbadges%2Finstaller-downloads.json"></a>
+  <a href="https://github.com/larrriiin/zapret-ui/releases"><img alt="Downloads" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Flarrriiin%2Fzapret-ui%2Fbadges%2Finstaller-downloads.json"></a>
   <a href="https://github.com/larrriiin/zapret-ui/actions/workflows/checks.yml"><img alt="CI" src="https://github.com/larrriiin/zapret-ui/actions/workflows/checks.yml/badge.svg"></a>
   <a href="https://github.com/larrriiin/zapret-ui/actions/workflows/releaser.yml"><img alt="Automatic release build" src="https://github.com/larrriiin/zapret-ui/actions/workflows/releaser.yml/badge.svg?event=push"></a>
 </p>

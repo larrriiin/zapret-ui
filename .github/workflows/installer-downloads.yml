@@ -38,10 +38,14 @@ jobs:
 
             const branch = 'badges';
             const path = 'installer-downloads.json';
+            const displayTotal = new Intl.NumberFormat('en-US', {
+              notation: 'compact',
+              maximumFractionDigits: 1,
+            }).format(total).replace('.', ',').replace(/K$/, 'k');
             const json = JSON.stringify({
               schemaVersion: 1,
-              label: 'installer downloads',
-              message: total.toLocaleString('en-US'),
+              label: 'Downloads',
+              message: displayTotal,
               color: 'brightgreen',
             }) + '\n';
 
