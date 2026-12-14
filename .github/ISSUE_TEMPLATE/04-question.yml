@@ -1,0 +1,53 @@
+name: "Задать вопрос"
+description: "Помощь с использованием и настройкой приложения."
+title: "[Question]: "
+labels: ["question","status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Если приложение работает некорректно, лучше выберите шаблон ошибки или подключения."
+  - type: markdown
+    attributes:
+      value: "**Важно:** Issues публичные. Не публикуйте IP-адреса, имена пользователей, полные локальные пути, токены, пароли и содержимое личных сообщений или трафика. Удалите чувствительные данные из логов и скриншотов. Об уязвимостях сообщайте приватно через раздел Security, если он доступен, либо напрямую сопровождающему проекта."
+  - type: input
+    id: ui_version
+    attributes:
+      label: "Версия ZAPRET UI"
+      description: "Точная версия приложения нужна для проверки уже исправленных ошибок. Если приложение не запускается, укажите версию установщика или «не знаю»."
+      placeholder: "Например: 26.12.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Компонент приложения"
+      description: "Выберите наиболее подходящий раздел. Если не уверены, выберите «Другое / не знаю»."
+      options: ["Интерфейс приложения","Ядро Zapret / winws","Стратегии и тестирование","Производительность","Telegram WS Proxy","YouTube WS Proxy","Cloudflare WARP","WireSock","Обновления","Установщик","Автозапуск, трей, службы","Другое / не знаю"]
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: "Ваш вопрос"
+      description: "Что вы хотите узнать или сделать?"
+    validations:
+      required: true
+  - type: textarea
+    id: attempts
+    attributes:
+      label: "Что уже пробовали?"
+      description: "Укажите, какие разделы документации или настройки проверили. Если ещё ничего, так и напишите."
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: "Дополнительная информация"
+      description: "Если есть обстоятельства, которые помогут разобраться, укажите их здесь."
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Перед отправкой"
+      options: [{"label":"Я поискал похожие обращения в Issues.","required":true},{"label":"Я проверил, что в тексте и вложениях нет личных данных, паролей, токенов и других секретов.","required":true}]

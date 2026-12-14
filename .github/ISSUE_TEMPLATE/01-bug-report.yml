@@ -1,0 +1,98 @@
+name: "Сообщить об ошибке"
+description: "Приложение не запускается, зависает или работает некорректно."
+title: "[Bug]: "
+labels: ["bug","status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Опишите одну ошибку на обращение. Чем точнее шаги воспроизведения, тем быстрее мы сможем проверить проблему."
+  - type: markdown
+    attributes:
+      value: "**Важно:** Issues публичные. Не публикуйте IP-адреса, имена пользователей, полные локальные пути, токены, пароли и содержимое личных сообщений или трафика. Удалите чувствительные данные из логов и скриншотов. Об уязвимостях сообщайте приватно через раздел Security, если он доступен, либо напрямую сопровождающему проекта."
+  - type: input
+    id: ui_version
+    attributes:
+      label: "Версия ZAPRET UI"
+      description: "Точная версия приложения нужна для проверки уже исправленных ошибок. Если приложение не запускается, укажите версию установщика или «не знаю»."
+      placeholder: "Например: 26.12.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: "Версия Windows"
+      description: "Помогает выявить проблемы совместимости."
+      options: ["Windows 11","Windows 10","Windows 8.1 / 8","Windows 7","Windows Server","Другая / не знаю"]
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Компонент приложения"
+      description: "Выберите наиболее подходящий раздел. Если не уверены, выберите «Другое / не знаю»."
+      options: ["Интерфейс приложения","Ядро Zapret / winws","Стратегии и тестирование","Производительность","Telegram WS Proxy","YouTube WS Proxy","Cloudflare WARP","WireSock","Обновления","Установщик","Автозапуск, трей, службы","Другое / не знаю"]
+    validations:
+      required: true
+  - type: input
+    id: core_version
+    attributes:
+      label: "Версия ядра / компонента"
+      description: "Если ошибка связана с ядром или модулем, укажите его версию."
+    validations:
+      required: false
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Описание проблемы"
+      description: "Что именно произошло? Укажите текст ошибки, если он есть."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Шаги воспроизведения"
+      description: "Какие действия приводят к ошибке? Если она случайная, опишите обстоятельства."
+      placeholder: "1. Запустить приложение.\n2. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Ожидаемое поведение"
+      description: "Что должно было произойти вместо ошибки?"
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: "Частота возникновения"
+      description: "Помогает оценить воспроизводимость."
+      options: ["Каждый раз","Иногда","Произошло один раз","Не знаю"]
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: "Характеристики ПК"
+      description: "Для проблем с нагрузкой укажите CPU, RAM, название процесса и показатели из диспетчера задач; для других ошибок поле необязательное."
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Логи и скриншоты"
+      description: "Прикрепите относящиеся к проблеме логи или скриншоты перетаскиванием файлов. Предварительно удалите чувствительные данные."
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: "Дополнительная информация"
+      description: "Если есть обстоятельства, которые помогут разобраться, укажите их здесь."
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Перед отправкой"
+      options: [{"label":"Я поискал похожие обращения в Issues.","required":true},{"label":"Я проверил, что в тексте и вложениях нет личных данных, паролей, токенов и других секретов.","required":true}]

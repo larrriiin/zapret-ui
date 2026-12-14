@@ -1,0 +1,49 @@
+name: "Предложить улучшение"
+description: "Новая функция или улучшение существующего функционала."
+title: "[Feature]: "
+labels: ["enhancement","status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Расскажите, какую задачу решит улучшение и почему оно полезно."
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Компонент приложения"
+      description: "Выберите наиболее подходящий раздел. Если не уверены, выберите «Другое / не знаю»."
+      options: ["Интерфейс приложения","Ядро Zapret / winws","Стратегии и тестирование","Производительность","Telegram WS Proxy","YouTube WS Proxy","Cloudflare WARP","WireSock","Обновления","Установщик","Автозапуск, трей, службы","Другое / не знаю"]
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Какую проблему решаем?"
+      description: "Опишите текущую ситуацию и неудобства."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Предлагаемое решение"
+      description: "Как вы представляете работу функции?"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Альтернативы"
+      description: "Есть ли другой способ решить задачу?"
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: "Дополнительная информация"
+      description: "Можно приложить макеты или скриншоты без личных данных."
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Перед отправкой"
+      options: [{"label":"Я поискал похожие обращения в Issues.","required":true},{"label":"Я проверил, что в тексте и вложениях нет личных данных, паролей, токенов и других секретов.","required":true}]
