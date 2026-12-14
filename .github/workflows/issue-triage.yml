@@ -1,0 +1,28 @@
+name: Issue triage
+
+on:
+  issues:
+    types: [opened, reopened, labeled, closed]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '25 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  triage:
+    if: github.event_name != 'issue_comment' || !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Process issue event or send reminders
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/issue-management.mjs triage

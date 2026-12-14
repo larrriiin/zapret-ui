@@ -1,0 +1,90 @@
+name: "Проблема с подключением"
+description: "Не работают сайты, сервисы, прокси или сетевые модули."
+title: "[Connection]: "
+labels: ["connection","status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Используйте эту форму для сетевых проблем. Недоступность сервиса сама по себе не доказывает ошибку интерфейса."
+  - type: markdown
+    attributes:
+      value: "**Важно:** Issues публичные. Не публикуйте IP-адреса, имена пользователей, полные локальные пути, токены, пароли и содержимое личных сообщений или трафика. Удалите чувствительные данные из логов и скриншотов. Об уязвимостях сообщайте приватно через раздел Security, если он доступен, либо напрямую сопровождающему проекта."
+  - type: input
+    id: ui_version
+    attributes:
+      label: "Версия ZAPRET UI"
+      description: "Точная версия приложения нужна для проверки уже исправленных ошибок. Если приложение не запускается, укажите версию установщика или «не знаю»."
+      placeholder: "Например: 26.12.1"
+    validations:
+      required: true
+  - type: input
+    id: core_version
+    attributes:
+      label: "Версия ядра / компонента"
+      description: "Укажите версию Zapret или затронутого модуля; если неизвестно, так и напишите."
+      placeholder: "Например: Zapret 2.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: "Версия Windows"
+      description: "Помогает выявить проблемы совместимости."
+      options: ["Windows 11","Windows 10","Windows 8.1 / 8","Windows 7","Windows Server","Другая / не знаю"]
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Компонент приложения"
+      description: "Выберите наиболее подходящий раздел. Если не уверены, выберите «Другое / не знаю»."
+      options: ["Интерфейс приложения","Ядро Zapret / winws","Стратегии и тестирование","Производительность","Telegram WS Proxy","YouTube WS Proxy","Cloudflare WARP","WireSock","Обновления","Установщик","Автозапуск, трей, службы","Другое / не знаю"]
+    validations:
+      required: true
+  - type: textarea
+    id: affected
+    attributes:
+      label: "Что не работает?"
+      description: "Укажите название сервиса или модуля и вид ошибки. Не публикуйте личные адреса или содержимое трафика."
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Описание проблемы"
+      description: "Опишите симптомы и когда они начались."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Ожидаемое поведение"
+      description: "Как должно работать подключение?"
+    validations:
+      required: true
+  - type: textarea
+    id: attempts
+    attributes:
+      label: "Что уже проверили?"
+      description: "Опишите безопасные проверки и их результаты: перезапуск, обновление, наличие ошибки. Если ничего не проверяли, так и напишите."
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Дополнительные сведения об окружении"
+      description: "Например, тип подключения и наличие других сетевых приложений, если это важно. Не указывайте личные IP-адреса."
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Логи и скриншоты"
+      description: "Прикрепите относящиеся к проблеме логи или скриншоты перетаскиванием файлов. Предварительно удалите чувствительные данные."
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Перед отправкой"
+      options: [{"label":"Я поискал похожие обращения в Issues.","required":true},{"label":"Я проверил, что в тексте и вложениях нет личных данных, паролей, токенов и других секретов.","required":true}]

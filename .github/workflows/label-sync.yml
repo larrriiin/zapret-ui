@@ -1,0 +1,31 @@
+name: Sync issue labels
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/labels.json'
+      - '.github/workflows/label-sync.yml'
+      - 'scripts/issue-management.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-label-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Synchronize managed labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/issue-management.mjs sync

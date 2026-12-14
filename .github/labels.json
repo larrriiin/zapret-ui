@@ -1,0 +1,141 @@
+[
+  {
+    "name": "bug",
+    "color": "d73a4a",
+    "description": "Ошибка приложения",
+    "preserve": true
+  },
+  {
+    "name": "enhancement",
+    "color": "a2eeef",
+    "description": "Предложение улучшения",
+    "preserve": true
+  },
+  {
+    "name": "question",
+    "color": "d876e3",
+    "description": "Вопрос пользователя",
+    "preserve": true
+  },
+  {
+    "name": "documentation",
+    "color": "0075ca",
+    "description": "Документация",
+    "preserve": true
+  },
+  {
+    "name": "connection",
+    "color": "d4c5f9",
+    "description": "Проблема подключения"
+  },
+  {
+    "name": "status: triage",
+    "color": "ededed",
+    "description": "Ожидает рассмотрения"
+  },
+  {
+    "name": "status: needs-info",
+    "color": "fbca04",
+    "description": "Нужны подробности от автора"
+  },
+  {
+    "name": "status: confirmed",
+    "color": "c2e0c6",
+    "description": "Проблема подтверждена"
+  },
+  {
+    "name": "status: planned",
+    "color": "bfdadc",
+    "description": "Запланировано"
+  },
+  {
+    "name": "status: in-progress",
+    "color": "1d76db",
+    "description": "В работе"
+  },
+  {
+    "name": "status: testing",
+    "color": "7057ff",
+    "description": "Требуется тестирование"
+  },
+  {
+    "name": "status: awaiting-release",
+    "color": "0e8a16",
+    "description": "Исправлено, ожидает релиза"
+  },
+  {
+    "name": "area: ui",
+    "color": "c5def5",
+    "description": "Интерфейс"
+  },
+  {
+    "name": "area: core",
+    "color": "c5def5",
+    "description": "Ядро Zapret / winws"
+  },
+  {
+    "name": "area: strategies",
+    "color": "c5def5",
+    "description": "Стратегии и тестирование"
+  },
+  {
+    "name": "area: performance",
+    "color": "c5def5",
+    "description": "Производительность"
+  },
+  {
+    "name": "area: telegram",
+    "color": "c5def5",
+    "description": "Telegram WS Proxy"
+  },
+  {
+    "name": "area: youtube",
+    "color": "c5def5",
+    "description": "YouTube WS Proxy"
+  },
+  {
+    "name": "area: warp",
+    "color": "c5def5",
+    "description": "Cloudflare WARP"
+  },
+  {
+    "name": "area: wiresock",
+    "color": "c5def5",
+    "description": "WireSock"
+  },
+  {
+    "name": "area: updater",
+    "color": "c5def5",
+    "description": "Обновления"
+  },
+  {
+    "name": "area: installer",
+    "color": "c5def5",
+    "description": "Установщик"
+  },
+  {
+    "name": "area: system",
+    "color": "c5def5",
+    "description": "Автозапуск, трей, службы"
+  },
+  {
+    "name": "priority: critical",
+    "color": "b60205",
+    "description": "Критический"
+  },
+  {
+    "name": "priority: high",
+    "color": "d93f0b",
+    "description": "Высокий"
+  },
+  {
+    "name": "priority: normal",
+    "color": "fbca04",
+    "description": "Обычный"
+  },
+  {
+    "name": "priority: low",
+    "color": "c2e0c6",
+    "description": "Низкий"
+  }
+]
