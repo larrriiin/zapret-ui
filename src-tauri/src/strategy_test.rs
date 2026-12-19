@@ -1,6 +1,6 @@
 use futures_util::{stream, StreamExt};
 use reqwest::{header::RANGE, tls::Version, Client};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -52,11 +52,60 @@ struct Target {
     host: String,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ProbeResult {
+    protocol: String,
+    // Any HTTP response proves the HTTP exchange completed, including 4xx/5xx.
+    status_code: Option<u16>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct TargetResult {
+    name: String,
+    endpoint: String,
+    suite: String,
+    checks: Vec<ProbeResult>,
+    tcp_checked: bool,
+    latency_ms: Option<i32>,
+}
+
+impl TargetResult {
+    fn new(target: &Target, suite: &str, tcp_checked: bool, latency_ms: Option<i32>) -> Self {
+        Self {
+            name: target.name.clone(),
+            endpoint: target.url.clone().unwrap_or_else(|| target.host.clone()),
+            suite: suite.into(),
+            checks: Vec::new(),
+            tcp_checked,
+            latency_ms,
+        }
+    }
+
+    fn counts(&self) -> (i32, i32) {
+        let ok = self
+            .checks
+            .iter()
+            .filter(|check| check.status_code.is_some())
+            .count() as i32;
+        (ok, self.checks.len() as i32 - ok)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ProbeKind {
     Http1,
     Tls12,
     Tls13,
+}
+
+impl ProbeKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Http1 => "HTTP/1.1",
+            Self::Tls12 => "TLS 1.2",
+            Self::Tls13 => "TLS 1.3",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -180,6 +229,89 @@ fn load_standard_targets(root: &Path) -> Vec<Target> {
         .collect()
 }
 
+// Keep user targets outside the managed core directory so updates and rollbacks
+// cannot overwrite them. The original targets.txt remains the standard suite.
+fn custom_targets_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("strategy_test_targets.txt"))
+}
+
+#[tauri::command]
+pub(crate) fn load_custom_test_targets(app: tauri::AppHandle) -> Result<String, String> {
+    match fs::read_to_string(custom_targets_path(&app)?) {
+        Ok(content) => Ok(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn parse_custom_targets(content: &str) -> Result<Vec<Target>, String> {
+    let mut targets = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (index, line) in content.lines().enumerate() {
+        let line = line.trim().trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let value = if line.contains("://") {
+            line.to_string()
+        } else {
+            format!("https://{line}")
+        };
+        let invalid = || format!("invalid_target_line:{}", index + 1);
+        let url = reqwest::Url::parse(&value).map_err(|_| invalid())?;
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || line.chars().any(char::is_whitespace)
+            || line.contains('\\')
+            || url.host_str().is_some_and(|host| host.contains(','))
+        {
+            return Err(invalid());
+        }
+        let mut url = url;
+        url.set_fragment(None);
+        if seen.insert(url.to_string()) {
+            targets.push(target_from_value(line, url.as_str()).ok_or_else(invalid)?);
+        }
+    }
+    Ok(targets)
+}
+
+#[tauri::command]
+pub(crate) fn save_custom_test_targets(
+    app: tauri::AppHandle,
+    content: String,
+) -> Result<(), String> {
+    if is_running() {
+        return Err("wizard_error_already_running".into());
+    }
+    parse_custom_targets(&content)?;
+    let path = custom_targets_path(&app)?;
+    let dir = path.parent().ok_or("Missing app data directory")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    use std::io::Write;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    temp.write_all(content.as_bytes())
+        .map_err(|e| e.to_string())?;
+    temp.persist(&path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn append_custom_targets(targets: &mut Vec<Target>, custom: Vec<Target>) {
+    let mut seen = targets
+        .iter()
+        .filter_map(|target| target.url.clone())
+        .collect::<std::collections::HashSet<_>>();
+    targets.extend(custom.into_iter().filter(|target| {
+        target
+            .url
+            .as_ref()
+            .is_some_and(|url| seen.insert(url.clone()))
+    }));
+}
+
 fn build_client(kind: ProbeKind, timeout: Duration) -> Result<Client, String> {
     let mut builder = Client::builder()
         .no_proxy()
@@ -217,20 +349,26 @@ async fn tcp_latency(host: &str) -> Option<i32> {
 async fn standard_target(
     target: Target,
     clients: [(ProbeKind, Option<Client>); 3],
-) -> (String, i32, i32, Option<i32>) {
+) -> TargetResult {
     let latency = tcp_latency(&target.host).await;
-    let mut ok = 0;
-    let mut error = 0;
+    let mut result = TargetResult::new(&target, "standard", true, latency);
     if let Some(url) = target.url.as_deref() {
-        for (_, client) in clients {
+        for (kind, client) in clients {
             let Some(client) = client else { continue };
-            match client.get(url).header(RANGE, "bytes=0-0").send().await {
-                Ok(_) => ok += 1,
-                Err(_) => error += 1,
-            }
+            let status_code = client
+                .get(url)
+                .header(RANGE, "bytes=0-0")
+                .send()
+                .await
+                .ok()
+                .map(|response| response.status().as_u16());
+            result.checks.push(ProbeResult {
+                protocol: kind.label().into(),
+                status_code,
+            });
         }
     }
-    (target.name, ok, error, latency)
+    result
 }
 
 #[derive(Deserialize)]
@@ -307,26 +445,27 @@ async fn dpi_target(
     target: Target,
     clients: [(ProbeKind, Option<Client>); 3],
     payload: Vec<u8>,
-) -> (String, i32, i32) {
-    let mut ok = 0;
-    let mut error = 0;
+) -> TargetResult {
+    let mut result = TargetResult::new(&target, "dpi", false, None);
     let Some(url) = target.url.as_deref() else {
-        return (target.name, ok, error);
+        return result;
     };
-    for (_, client) in clients {
+    for (kind, client) in clients {
         let Some(client) = client else { continue };
-        match client
+        let status_code = client
             .post(url)
             .header(RANGE, "bytes=0-65535")
             .body(payload.clone())
             .send()
             .await
-        {
-            Ok(_) => ok += 1,
-            Err(_) => error += 1,
-        }
+            .ok()
+            .map(|response| response.status().as_u16());
+        result.checks.push(ProbeResult {
+            protocol: kind.label().into(),
+            status_code,
+        });
     }
-    (target.name, ok, error)
+    result
 }
 
 fn start_strategy<'a>(
@@ -405,7 +544,14 @@ pub async fn run(
         return Err("wizard_error_no_http_clients".to_string());
     }
 
-    let standard_targets = runs_standard.then(|| load_standard_targets(root));
+    let standard_targets = if runs_standard {
+        let mut targets = load_standard_targets(root);
+        let custom = load_custom_test_targets(app.clone())?;
+        append_custom_targets(&mut targets, parse_custom_targets(&custom)?);
+        Some(targets)
+    } else {
+        None
+    };
     let dpi_targets = if runs_dpi {
         Some(load_dpi_targets().await)
     } else {
@@ -479,7 +625,10 @@ pub async fn run(
             .buffer_unordered(8);
             let mut http_ok = 0;
             let mut http_error = 0;
-            while let Some((target, ok, error)) = probes.next().await {
+            let mut details = Vec::new();
+            while let Some(detail) = probes.next().await {
+                let (ok, error) = detail.counts();
+                let target = &detail.name;
                 http_ok += ok;
                 http_error += error;
                 emit_progress(
@@ -492,11 +641,14 @@ pub async fn run(
                     json!({ "target": target, "ok": ok, "total": ok + error }),
                     if error == 0 { "success" } else { "warning" },
                 );
+                details.push(detail);
                 if TEST_CANCELLED.load(Ordering::Acquire) {
                     break;
                 }
             }
-            TestResult::from_counts(name.clone(), http_ok, http_error, 0, 0, 0)
+            let mut result = TestResult::from_counts(name.clone(), http_ok, http_error, 0, 0, 0);
+            result.targets = details;
+            result
         };
         let standard_clients = clients.clone();
         let run_standard = |targets: Vec<Target>| async move {
@@ -507,7 +659,11 @@ pub async fn run(
             .buffer_unordered(8);
             let (mut http_ok, mut http_error, mut ping_ok, mut ping_fail) = (0, 0, 0, 0);
             let (mut ping_sum, mut ping_count) = (0i64, 0i64);
-            while let Some((target, ok, error, latency)) = probes.next().await {
+            let mut details = Vec::new();
+            while let Some(detail) = probes.next().await {
+                let (ok, error) = detail.counts();
+                let target = &detail.name;
+                let latency = detail.latency_ms;
                 http_ok += ok;
                 http_error += error;
                 if let Some(ms) = latency {
@@ -545,6 +701,7 @@ pub async fn run(
                     )
                 };
                 emit_progress(app, message_key, params, kind);
+                details.push(detail);
                 if TEST_CANCELLED.load(Ordering::Acquire) {
                     break;
                 }
@@ -554,9 +711,12 @@ pub async fn run(
             } else {
                 0
             };
-            TestResult::from_counts(name.clone(), http_ok, http_error, ping_ok, ping_fail, avg)
+            let mut result =
+                TestResult::from_counts(name.clone(), http_ok, http_error, ping_ok, ping_fail, avg);
+            result.targets = details;
+            result
         };
-        let result = match test_kind {
+        let mut result = match test_kind {
             TestKind::Standard => run_standard(standard_targets.clone().unwrap_or_default()).await,
             TestKind::Dpi => run_dpi(dpi_targets.clone().unwrap_or_default()).await,
             TestKind::Combined => {
@@ -570,8 +730,12 @@ pub async fn run(
             }
         };
         drop(process);
+        result.incomplete = TEST_CANCELLED.load(Ordering::Acquire);
+        result
+            .targets
+            .sort_by(|a, b| b.suite.cmp(&a.suite).then_with(|| a.name.cmp(&b.name)));
 
-        if best.as_ref().is_none_or(|(_, score)| result.score > *score) {
+        if !result.incomplete && best.as_ref().is_none_or(|(_, score)| result.score > *score) {
             best = Some((name.clone(), result.score));
             let _ = app.emit("test-best", json!({ "config": name }));
         }
@@ -651,6 +815,75 @@ mod tests {
         assert_eq!(target.host, "youtube.com");
         assert!(parse_target_line("Bad = \"http://example.com\"").is_none());
         assert!(parse_target_line("# comment").is_none());
+    }
+
+    #[test]
+    fn custom_targets_accept_domains_and_https_deduplicate_and_validate() {
+        let custom = parse_custom_targets(
+            "# Custom sites\nexample.org\nhttps://example.org/\nhttps://example.net/path?x=1\n",
+        )
+        .unwrap();
+        assert_eq!(custom.len(), 2);
+        assert_eq!(custom[0].url.as_deref(), Some("https://example.org/"));
+        assert_eq!(
+            custom[1].url.as_deref(),
+            Some("https://example.net/path?x=1")
+        );
+        assert!(parse_custom_targets("  \n# comment").unwrap().is_empty());
+        for invalid in [
+            "http://example.org",
+            "https://user:pass@example.org",
+            "bad site",
+            "a.org,b.org",
+        ] {
+            assert_eq!(
+                parse_custom_targets(&format!("example.org\n{invalid}"))
+                    .err()
+                    .as_deref(),
+                Some("invalid_target_line:2")
+            );
+        }
+        let mut defaults = vec![target_from_value("Existing", "https://example.org").unwrap()];
+        append_custom_targets(&mut defaults, custom);
+        assert_eq!(defaults.len(), 2);
+        assert_eq!(defaults[0].name, "Existing");
+        assert_eq!(defaults[1].host, "example.net");
+    }
+
+    #[test]
+    fn reports_preserve_suite_probe_outcomes_and_legacy_results() {
+        let target = target_from_value("Example", "https://example.org").unwrap();
+        let mut detail = TargetResult::new(&target, "standard", true, Some(0));
+        detail.checks = vec![
+            ProbeResult {
+                protocol: "HTTP/1.1".into(),
+                status_code: Some(403),
+            },
+            ProbeResult {
+                protocol: "TLS 1.2".into(),
+                status_code: None,
+            },
+        ];
+        assert_eq!(detail.counts(), (1, 1));
+        let mut standard = TestResult::from_counts("test".into(), 1, 1, 1, 0, 0);
+        standard.targets.push(detail);
+        let mut dpi = TestResult::from_counts("test".into(), 1, 0, 0, 0, 0);
+        dpi.targets
+            .push(TargetResult::new(&target, "dpi", false, None));
+        let result = TestResult::from_combined(standard, dpi);
+        let encoded = serde_json::to_string(&result).unwrap();
+        let decoded: TestResult = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.targets.len(), 2);
+        assert_eq!(decoded.targets[0].checks[0].status_code, Some(403));
+        assert_eq!(decoded.targets[0].latency_ms, Some(0));
+        assert_eq!(decoded.targets[1].suite, "dpi");
+        let old: TestResult = serde_json::from_value(json!({
+            "config": "old", "status": "success", "http_ok": 3, "http_error": 0,
+            "ping_ok": 1, "ping_fail": 0
+        }))
+        .unwrap();
+        assert!(old.targets.is_empty());
+        assert!(!old.incomplete);
     }
 
     #[test]

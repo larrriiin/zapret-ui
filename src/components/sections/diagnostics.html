@@ -51,7 +51,19 @@
 
     <!-- Tests Section -->
     <div class="ui-panel p-6 w-full">
-        <h3 class="font-headline text-sm font-bold uppercase tracking-widest text-secondary mb-4" data-i18n="tests">Tests</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h3 class="font-headline text-sm font-bold uppercase tracking-widest text-secondary" data-i18n="tests">Tests</h3>
+            <div class="flex flex-wrap items-center gap-2">
+                <button id="test-targets-btn" type="button" class="ui-button ui-button-sm">
+                    <span class="material-symbols-outlined text-sm" aria-hidden="true">edit</span>
+                    <span data-i18n="test_targets_manage">Custom sites</span>
+                </button>
+                <button id="test-last-report-btn" type="button" class="ui-button ui-button-sm">
+                    <span class="material-symbols-outlined text-sm" aria-hidden="true">description</span>
+                    <span data-i18n="test_last_report">Last report</span>
+                </button>
+            </div>
+        </div>
 
         <!-- Test Type Selection -->
         <div class="mb-4">

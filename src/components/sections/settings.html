@@ -43,11 +43,72 @@
                 </label>
             </div>
             <p class="theme-description theme-system-hint" data-i18n="theme_system_hint">System uses Light or ZAPRET UI to match Windows</p>
-            <fieldset class="accent-settings">
+            <fieldset id="builtin-accent-settings" class="accent-settings">
                 <legend data-i18n="accent_title">Accent color</legend>
                 <p class="theme-description" data-i18n="accent_hint">Colors are matched to the theme and saved separately for each one</p>
                 <div id="accent-options" class="accent-options"></div>
+                <div class="theme-secondary-row">
+                    <div class="min-w-0">
+                        <label for="theme-secondary-color" class="text-sm font-bold" data-i18n="theme_secondary">Secondary accent</label>
+                        <p class="theme-description" data-i18n="theme_secondary_hint">Used for secondary actions and connection accents.</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input id="theme-secondary-color" class="ui-field theme-color-swatch" type="color">
+                        <output id="theme-secondary-value" class="text-xs font-mono"></output>
+                        <button id="theme-secondary-reset" type="button" class="ui-button ui-button-sm" data-i18n="theme_reset_color">Reset</button>
+                    </div>
+                </div>
             </fieldset>
+            <div class="theme-custom-area">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h4 class="text-sm font-bold" data-i18n="theme_custom_title">My themes</h4>
+                    <div class="flex flex-wrap gap-2">
+                        <button id="theme-create" type="button" class="ui-button ui-button-sm">
+                            <span class="material-symbols-outlined text-sm" aria-hidden="true">add</span>
+                            <span data-i18n="theme_create">Create</span>
+                        </button>
+                        <button id="theme-import" type="button" class="ui-button ui-button-sm">
+                            <span class="material-symbols-outlined text-sm" aria-hidden="true">upload</span>
+                            <span data-i18n="theme_import">Import</span>
+                        </button>
+                    </div>
+                </div>
+                <div id="theme-custom-list" class="theme-custom-list"></div>
+                <p id="theme-custom-status" class="text-xs mt-2" role="status" hidden></p>
+            </div>
+            <dialog id="theme-editor" class="ui-dialog" aria-labelledby="theme-editor-title">
+                <div class="space-y-4">
+                    <h3 id="theme-editor-title" class="font-headline text-lg font-bold" data-i18n="theme_create">Create theme</h3>
+                    <label class="block text-sm font-bold">
+                        <span data-i18n="theme_name">Name</span>
+                        <input id="theme-name" type="text" maxlength="64" class="ui-field mt-2" autocomplete="off">
+                    </label>
+                    <div id="theme-editor-colors" class="theme-editor-colors"></div>
+                    <div id="theme-editor-preview" class="theme-editor-preview" aria-hidden="true">
+                        <div class="theme-editor-preview-panel">
+                            <span class="text-sm font-bold" data-i18n="theme_title">Appearance</span>
+                            <div class="flex flex-wrap gap-2 mt-3">
+                                <span class="theme-preview-action" data-i18n="theme_primary">Primary accent</span>
+                                <span class="theme-preview-action secondary" data-i18n="theme_secondary">Secondary accent</span>
+                            </div>
+                        </div>
+                    </div>
+                    <p id="theme-editor-warning" class="text-xs text-warning" role="status" hidden data-i18n="theme_contrast_warning"></p>
+                    <p id="theme-editor-error" class="text-xs text-error-dim" role="alert" hidden></p>
+                    <div class="flex justify-end gap-2">
+                        <button id="theme-editor-cancel" class="ui-button" type="button" data-i18n="cancel">Cancel</button>
+                        <button id="theme-editor-save" class="ui-button ui-button-primary" type="button" data-i18n="save">Save</button>
+                    </div>
+                </div>
+            </dialog>
+            <dialog id="theme-delete-dialog" class="ui-dialog" aria-labelledby="theme-delete-title">
+                <h3 id="theme-delete-title" class="font-headline text-lg font-bold mb-3" data-i18n="theme_delete">Delete theme</h3>
+                <p id="theme-delete-name" class="text-sm break-all mb-4"></p>
+                <div class="flex justify-end gap-2">
+                    <button id="theme-delete-cancel" class="ui-button" type="button" data-i18n="cancel">Cancel</button>
+                    <button id="theme-delete-confirm" class="ui-button ui-button-danger" type="button" data-i18n="theme_delete">Delete theme</button>
+                </div>
+            </dialog>
         </fieldset>
 
         <!-- Язык интерфейса -->

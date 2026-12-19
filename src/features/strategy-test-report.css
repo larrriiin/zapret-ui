@@ -1,0 +1,25 @@
+.test-report-targets {
+  padding: 0 16px 16px;
+  display: grid;
+  gap: 8px;
+}
+
+.test-report-target {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.test-report-checks { display: grid; align-content: start; gap: 4px; min-width: 0; }
+.test-report-check { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.test-report-status[data-status="success"] { color: var(--color-success); }
+.test-report-status[data-status="failed"] { color: var(--color-error-dim); }
+.test-report-status[data-status="unknown"] { color: var(--color-on-surface-variant); }
+.test-report-status[data-status="partial"],
+.test-report-status[data-status="http_error"] { color: var(--color-warning); }
+
+@media (max-width: 600px) {
+  .test-report-target { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,6 +1,6 @@
 <!-- Strategy Test Wizard Modal -->
 <div id="test-wizard-modal"
-    class="hidden fixed inset-0 ui-overlay z-50 flex items-center justify-center p-4">
+    class="hidden fixed inset-0 ui-overlay z-[100] flex items-center justify-center p-4">
     <div class="ui-dialog-surface p-6 w-full max-w-3xl max-h-[90vh] overflow-y-auto">
         <!-- Header -->
         <div class="flex items-center justify-between mb-6">
@@ -9,7 +9,7 @@
                 <h3 class="font-headline text-lg font-bold text-primary uppercase tracking-widest" data-i18n="wizard_title">Strategy Auto-Detect</h3>
             </div>
             <button id="wizard-close-btn"
-                class="ui-icon-button">
+                class="ui-icon-button" data-i18n="close" data-i18n-attr="aria-label">
                 <span class="material-symbols-outlined text-base">close</span>
             </button>
         </div>
@@ -67,6 +67,13 @@
 
         <!-- Step 3: Results -->
         <div id="wizard-results" class="hidden space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <p id="wizard-report-date" class="text-xs text-on-surface-variant"></p>
+                <button id="wizard-copy-report-btn" class="ui-button ui-button-sm" type="button">
+                    <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+                    <span id="wizard-copy-report-label" data-i18n="copy_report">Copy report</span>
+                </button>
+            </div>
             <div id="wizard-best-box" class="hidden rounded-xl border border-secondary/50 p-4 bg-secondary/10">
                 <div class="flex items-center justify-between gap-3 flex-wrap">
                     <div class="flex items-center gap-3 min-w-0">
@@ -88,7 +95,8 @@
 
             <div>
                 <p class="text-xs uppercase tracking-widest text-on-surface-variant font-bold mb-2" data-i18n="wizard_results_title">Results</p>
-                <div id="wizard-results-list" class="space-y-1.5"></div>
+                <p class="text-xs text-on-surface-variant mb-3" data-i18n="test_report_explanation"></p>
+                <div id="wizard-results-list" class="space-y-2"></div>
             </div>
 
             <div class="flex gap-3 justify-end pt-2">
@@ -100,3 +108,17 @@
         </div>
     </div>
 </div>
+
+<!-- Custom targets supplement the managed core's standard test suite. -->
+<dialog id="test-targets-dialog" class="ui-dialog" aria-labelledby="test-targets-title">
+    <h3 id="test-targets-title" class="font-headline text-lg font-bold mb-2" data-i18n="test_targets_manage"></h3>
+    <p class="text-sm text-on-surface-variant mb-4" data-i18n="test_targets_desc"></p>
+    <label for="test-targets-input" class="block text-sm mb-2" data-i18n="test_targets_label"></label>
+    <textarea id="test-targets-input" class="ui-field ui-field-multiline w-full font-mono" rows="8"
+        spellcheck="false" autocomplete="off" placeholder="example.com&#10;https://example.org/path"></textarea>
+    <p id="test-targets-error" role="alert" class="hidden text-sm text-error-dim mt-2 break-all"></p>
+    <div class="flex flex-wrap justify-end gap-2 mt-4">
+        <button id="test-targets-cancel" class="ui-button" type="button" data-i18n="cancel"></button>
+        <button id="test-targets-save" class="ui-button ui-button-primary" type="button" data-i18n="save"></button>
+    </div>
+</dialog>

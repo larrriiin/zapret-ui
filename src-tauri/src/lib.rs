@@ -29,6 +29,7 @@ use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri_plugin_notification::NotificationExt;
 
+mod appearance;
 mod automations;
 mod core;
 mod diagnostic_probes;
@@ -3857,6 +3858,10 @@ struct TestResult {
     avg_ping_ms: i32,
     #[serde(default)]
     score: i32,
+    #[serde(default)]
+    targets: Vec<strategy_test::TargetResult>,
+    #[serde(default)]
+    incomplete: bool,
 }
 
 impl TestResult {
@@ -3889,6 +3894,8 @@ impl TestResult {
             ping_fail,
             avg_ping_ms,
             score,
+            targets: Vec::new(),
+            incomplete: false,
         }
     }
 
@@ -3918,6 +3925,8 @@ impl TestResult {
         let dpi_http = rate(dpi.http_ok, dpi.http_error);
         let ping = rate(standard.ping_ok, standard.ping_fail);
         result.score = standard_http * 6 + dpi_http * 3 + ping;
+        result.targets = standard.targets;
+        result.targets.extend(dpi.targets);
         result
     }
 }
@@ -4967,6 +4976,9 @@ pub fn run() {
             add_to_user_list,
             remove_from_user_list,
             save_user_list_to_file,
+            appearance::get_windows_palette,
+            appearance::export_theme_file,
+            appearance::import_theme_file,
             export_backup_file,
             import_backup_file,
             update_ipset_list,
@@ -4985,6 +4997,8 @@ pub fn run() {
             precheck_tests,
             save_test_results,
             load_test_results,
+            strategy_test::load_custom_test_targets,
+            strategy_test::save_custom_test_targets,
             update_tray_translations,
             exit_app,
             check_site,

@@ -1,10 +1,12 @@
 import { $, invoke, listen } from '../lib/core.js';
-import { t } from '../lib/i18n.js';
+import { t, onLangChange } from '../lib/i18n.js';
 import { escapeHtml } from '../lib/dom.js';
 import { state } from '../lib/state.js';
 import { setStrategyValue, loadStrategies } from './strategies.js';
 import { pollStatus } from './status.js';
 import { requestAdmin } from './admin-check.js';
+import { targetReport, strategyReport, buildTestReport, testReportDate } from './strategy-test-report.js';
+import './strategy-test-report.css';
 
 const WizardState = { Hidden: 'hidden', Preflight: 'preflight', Progress: 'progress', Results: 'results' };
 const logColors = {
@@ -19,6 +21,7 @@ const logColors = {
 let testsRunning = false;
 let selectedTestType = 'combined';
 let wizardLastTestType = 'combined';
+let displayedReport = null;
 let wizardUnlisten = { progress: null, configStart: null, best: null };
 
 function showWizardStep(step) {
@@ -48,6 +51,8 @@ async function startWizardProgress(testType) {
   testsRunning = true;
   const runTestsBtn = $('run-tests-btn');
   if (runTestsBtn) runTestsBtn.disabled = true;
+  $('test-targets-btn').disabled = true;
+  $('test-last-report-btn').disabled = true;
   showWizardStep(WizardState.Progress);
   $('wizard-overall-bar').style.width = '0%';
   $('wizard-overall-counter').textContent = '0 / 0';
@@ -89,7 +94,7 @@ async function startWizardProgress(testType) {
     const results = await invoke('run_tests', { testType, testMode: 'all' });
     $('wizard-overall-bar').style.width = '100%';
     results.sort((a, b) => (b.score || 0) - (a.score || 0));
-    const best = results[0] || null;
+    const best = results.find(r => !r.incomplete && (r.http_ok > 0 || r.ping_ok > 0)) || null;
     const payload = {
       timestamp: new Date().toISOString(),
       test_type: testType,
@@ -98,7 +103,7 @@ async function startWizardProgress(testType) {
     };
     try { await invoke('save_test_results', { payload }); } catch (err) { console.warn('save_test_results failed:', err); }
     state.cachedTestResults = payload;
-    renderWizardResults(results, best);
+    renderWizardResults(payload);
     await loadStrategies();
   } catch (err) {
     const logBox = $('wizard-log');
@@ -113,19 +118,26 @@ async function startWizardProgress(testType) {
     await unlistenWizard();
     testsRunning = false;
     if (runTestsBtn) runTestsBtn.disabled = false;
+    $('test-targets-btn').disabled = false;
+    $('test-last-report-btn').disabled = false;
     await pollStatus();
   }
 }
 
-function renderWizardResults(results, best) {
+function renderWizardResults(payload) {
+  displayedReport = payload;
+  const results = payload?.results || [];
+  const best = results.find(r => r.config === payload?.best && !r.incomplete);
+  wizardLastTestType = payload?.test_type || selectedTestType;
   showWizardStep(WizardState.Results);
+  $('wizard-report-date').textContent = testReportDate(payload);
+  $('wizard-copy-report-btn').disabled = !results.length;
+  $('wizard-copy-report-label').textContent = t('copy_report');
   const box = $('wizard-best-box');
   if (best) {
     box.classList.remove('hidden');
     $('wizard-best-final-name').textContent = best.config.replace(/\.bat$/i, '');
-    const pingTxt = best.avg_ping_ms > 0 ? `${best.avg_ping_ms} ${t('ms')}` : '—';
-    const total = best.http_ok + best.http_error;
-    $('wizard-best-final-meta').textContent = `HTTP: ${best.http_ok}/${total} · ${t('ping_label')}: ${pingTxt}`;
+    $('wizard-best-final-meta').textContent = strategyReport(best);
     const applyBest = async (mode) => {
       try {
         const strategyName = best.config.replace(/\.bat$/i, '');
@@ -144,28 +156,135 @@ function renderWizardResults(results, best) {
   }
 
   const list = $('wizard-results-list');
-  list.innerHTML = '';
-  results.forEach((r) => {
-    const row = document.createElement('div');
-    const borderColor = r.status === 'success' ? 'border-secondary/30' : r.status === 'partial' ? 'border-primary/30' : 'border-error-dim/30';
-    const icon = r.status === 'success' ? 'check_circle' : r.status === 'partial' ? 'warning' : 'error';
-    const iconColor = r.status === 'success' ? 'text-secondary' : r.status === 'partial' ? 'text-primary' : 'text-error-dim';
+  const opened = new Set([...list.querySelectorAll('details[open]')].map(row => row.dataset.config));
+  list.replaceChildren();
+  if (!results.length) {
+    list.textContent = t('test_report_empty');
+    return;
+  }
+  results.forEach(r => {
+    const row = document.createElement('details');
+    row.className = 'ui-disclosure test-report-strategy';
+    row.dataset.config = r.config;
+    row.open = opened.has(r.config);
+    const icon = r.incomplete || r.status === 'partial' ? 'warning' : r.status === 'success' ? 'check_circle' : 'error';
     const isBest = best && r.config === best.config;
-    const pingTxt = r.avg_ping_ms > 0 ? `${r.avg_ping_ms} ${t('ms')}` : '—';
-    const total = r.http_ok + r.http_error;
-    row.className = `rounded-xl border ${borderColor} p-3 flex items-center justify-between gap-3`;
+    const status = r.incomplete ? 'partial' : r.status;
     row.innerHTML = `
-      <div class="flex items-center gap-2 min-w-0 flex-1">
-        <span class="material-symbols-outlined ${iconColor} text-base shrink-0">${icon}</span>
-        <span class="font-mono text-xs text-on-surface truncate">${escapeHtml(r.config.replace(/\.bat$/i, ''))}</span>
-        ${isBest ? `<span class="text-[9px] bg-secondary/20 text-secondary px-2 py-0.5 rounded-full uppercase tracking-widest shrink-0">${t('wizard_best_badge')}</span>` : ''}
-      </div>
-      <div class="text-[10px] text-on-surface-variant text-right shrink-0">
-        HTTP ${r.http_ok}/${total} · ${t('ping_label')} ${pingTxt}
-      </div>
-    `;
+      <summary class="ui-disclosure-summary">
+        <span class="ui-disclosure-heading">
+          <span class="material-symbols-outlined test-report-status" data-status="${escapeHtml(status)}" aria-hidden="true">${icon}</span>
+          <span class="min-w-0">
+            <span class="ui-disclosure-title break-all">${escapeHtml(r.config.replace(/\.bat$/i, ''))}</span>
+            <span class="ui-disclosure-description">${escapeHtml(strategyReport(r))}
+              ${isBest ? ' · ' + escapeHtml(t('wizard_best_badge')) : ''}
+            </span>
+          </span>
+        </span>
+        <span class="material-symbols-outlined ui-disclosure-chevron" aria-hidden="true">expand_more</span>
+      </summary>
+      <div class="test-report-targets">
+        ${r.targets?.length ? r.targets.map(target => {
+          const report = targetReport(target);
+          return `<div class="test-report-target">
+            <div class="min-w-0">
+              <p class="text-sm font-bold break-all">${escapeHtml(target.name)}</p>
+              <p class="text-xs text-on-surface-variant break-all">${escapeHtml(target.endpoint)}</p>
+              <p class="text-xs text-on-surface-variant mt-1">${escapeHtml(report.suite)}</p>
+            </div>
+            <div class="test-report-checks">
+              <p class="text-xs font-bold test-report-status" data-status="${report.status}">${escapeHtml(report.label)}</p>
+              ${report.checks.map(check => `<div class="test-report-check">
+                <span>${escapeHtml(check.name)}</span>
+                <span class="test-report-status" data-status="${check.status}">${escapeHtml(check.value)}</span>
+              </div>`).join('')}
+            </div>
+          </div>`;
+        }).join('') : `<p class="text-sm text-on-surface-variant">${escapeHtml(t('test_report_no_details'))}</p>`}
+      </div>`;
     list.appendChild(row);
   });
+}
+
+function initCustomTargets() {
+  const dialog = $('test-targets-dialog');
+  const input = $('test-targets-input');
+  const errorBox = $('test-targets-error');
+  const save = $('test-targets-save');
+  const cancel = $('test-targets-cancel');
+  let loading = false;
+  let saving = false;
+
+  function errorMessage(error) {
+    const raw = String(error);
+    const invalid = /^invalid_target_line:(\d+)$/.exec(raw);
+    errorBox.textContent = invalid ? t('test_targets_invalid', { line: invalid[1] }) : t(raw);
+    errorBox.classList.remove('hidden');
+  }
+
+  $('test-targets-btn').addEventListener('click', async () => {
+    if (testsRunning || loading || saving) return;
+    loading = true;
+    input.value = '';
+    input.disabled = save.disabled = true;
+    errorBox.classList.add('hidden');
+    dialog.showModal();
+    try {
+      input.value = await invoke('load_custom_test_targets');
+      input.disabled = save.disabled = false;
+      if (dialog.open) input.focus();
+    } catch (error) {
+      errorMessage(error);
+    } finally {
+      loading = false;
+    }
+  });
+  input.addEventListener('input', () => errorBox.classList.add('hidden'));
+  cancel.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+  save.addEventListener('click', async () => {
+    if (loading || saving || testsRunning) return;
+    saving = true;
+    input.disabled = save.disabled = cancel.disabled = true;
+    errorBox.classList.add('hidden');
+    try {
+      await invoke('save_custom_test_targets', { content: input.value });
+      dialog.close();
+    } catch (error) {
+      errorMessage(error);
+    } finally {
+      saving = false;
+      input.disabled = save.disabled = cancel.disabled = false;
+      if (dialog.open) input.focus();
+    }
+  });
+}
+
+async function copyTestReport() {
+  if (!displayedReport?.results?.length) return;
+  const label = $('wizard-copy-report-label');
+  const report = buildTestReport(displayedReport);
+  try {
+    try {
+      await navigator.clipboard.writeText(report);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = report;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      $('wizard-results').append(area);
+      try {
+        area.select();
+        if (!document.execCommand('copy')) throw new Error('copy failed');
+      } finally {
+        area.remove();
+      }
+    }
+    label.textContent = t('test_report_copied');
+  } catch {
+    label.textContent = t('test_report_copy_failed');
+  }
+  $('wizard-copy-report-btn').focus();
 }
 
 function renderPreflight(blockers, testType) {
@@ -238,6 +357,15 @@ export function getSelectedTestType() {
 }
 
 export function initWizard() {
+  initCustomTargets();
+  $('test-last-report-btn').addEventListener('click', () => {
+    if (!testsRunning) renderWizardResults(state.cachedTestResults);
+  });
+  $('wizard-copy-report-btn').addEventListener('click', copyTestReport);
+  onLangChange(() => {
+    if (!$('test-wizard-modal').classList.contains('hidden') &&
+        !$('wizard-results').classList.contains('hidden')) renderWizardResults(displayedReport);
+  });
   const legacyNodes = ['tests-status', 'tests-log', 'tests-results'];
   legacyNodes.forEach((id) => { $(id)?.classList.add('hidden'); });
 

@@ -45,7 +45,7 @@
 }
 .ui-button:hover:not(:disabled) { background: color-mix(in srgb, var(--color-primary) 10%, transparent); }
 .ui-button-primary { --ui-button-fill: var(--color-primary); --ui-button-ink: var(--color-on-primary); }
-.ui-button-accent { --ui-button-fill: var(--color-secondary); --ui-button-ink: var(--color-on-primary); }
+.ui-button-accent { --ui-button-fill: var(--color-secondary); --ui-button-ink: var(--color-on-secondary); }
 .ui-button-danger { --ui-button-fill: var(--color-error-dim); --ui-button-ink: white; }
 .ui-button-tertiary { --ui-button-fill: var(--color-tertiary); --ui-button-ink: var(--color-on-primary); }
 .ui-button:is(.ui-button-primary, .ui-button-accent, .ui-button-danger, .ui-button-tertiary) { border-color: transparent; background: var(--ui-button-fill); color: var(--ui-button-ink); }

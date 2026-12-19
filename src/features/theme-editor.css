@@ -1,0 +1,24 @@
+.theme-secondary-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:16px; }
+.theme-secondary-row .theme-description { margin-top:4px; font-size:12px; }
+.theme-color-swatch { flex:none; width:42px; min-height:36px; height:36px; padding:4px; cursor:pointer; }
+.theme-color-swatch::-webkit-color-swatch-wrapper { padding:0; }
+.theme-color-swatch::-webkit-color-swatch { border:0; border-radius:5px; }
+.theme-custom-area { margin-top:20px; padding-top:16px; border-top:1px solid var(--ui-border); }
+.theme-custom-list { display:grid; gap:6px; margin-top:10px; }
+.theme-custom-list:empty { display:none; }
+.theme-custom-choice { display:flex; align-items:center; min-width:0; flex:1; gap:10px; cursor:pointer; }
+.theme-custom-name { min-width:0; overflow-wrap:anywhere; font-size:13px; font-weight:600; }
+.theme-custom-swatches { display:flex; gap:3px; flex:none; }
+.theme-custom-swatches span { width:16px; height:16px; border-radius:4px; border:1px solid var(--ui-border); }
+.theme-custom-list .ui-list-row:has(input:checked) { outline:1px solid var(--color-primary); }
+.theme-editor-colors { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.theme-editor-color { display:grid; gap:6px; min-width:0; }
+.theme-editor-color > div { display:flex; align-items:center; gap:8px; }
+.theme-editor-color .theme-color-swatch { min-height:40px; height:40px; }
+.theme-editor-hex { font-family:monospace; }
+.theme-editor-preview { padding:12px; border:1px solid var(--ui-border); border-radius:var(--ui-radius-panel); background:var(--draft-background); color:var(--draft-text); }
+.theme-editor-preview-panel { padding:14px; border-radius:var(--ui-radius-control); background:var(--draft-panel); }
+.theme-preview-action { display:inline-flex; align-items:center; justify-content:center; padding:9px 12px; border-radius:var(--ui-radius-control); color:var(--draft-on-primary); background:var(--draft-primary); font-size:12px; font-weight:700; }
+.theme-preview-action.secondary { color:var(--draft-on-secondary); background:var(--draft-secondary); }
+#setup-appearance .theme-custom-area { margin-top:12px; }
+@media (max-width:480px) { .theme-editor-colors { grid-template-columns:1fr; } }

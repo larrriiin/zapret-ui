@@ -47,6 +47,7 @@ time = { version = "0.3.55", features = ["formatting"] }
 zeroize = { version = "1.9.2", features = ["serde"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["UI_ViewManagement"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",

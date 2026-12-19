@@ -20,6 +20,8 @@
     "test:backup-import": "node --test scripts/backup-import.test.mjs",
     "test:status": "node --test scripts/status-check.test.mjs",
     "test:zapret-restart-ui": "node --test scripts/zapret-restart-ui.test.mjs",
+    "test:theme": "node --test scripts/theme-ui.test.mjs",
+    "test:strategy-report": "node --test scripts/strategy-test-ui.test.mjs",
     "test:strategy-selection": "node --test scripts/strategy-selection.test.mjs",
     "test:filter-selection": "node --test scripts/filter-selection.test.mjs",
     "test:strategy-notes": "node --test scripts/strategy-notes.test.mjs",
