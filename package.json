@@ -45,7 +45,7 @@
     "playwright-core": "^1.66.0",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   },
   "optionalDependencies": {
     "@rolldown/binding-win32-x64-msvc": "^1.5.0",
