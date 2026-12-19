@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri_plugin_notification::NotificationExt;
 
 mod appearance;
+mod ui_preferences;
 mod automations;
 mod core;
 mod diagnostic_probes;
@@ -2187,7 +2188,7 @@ impl BackupData {
 
 /// Exports all lists (include, exclude, ips) to a JSON backup file
 #[tauri::command]
-fn export_backup_file() -> Result<bool, String> {
+fn export_backup_file(app: tauri::AppHandle) -> Result<bool, String> {
     let include = read_user_list("list-general-user.txt".to_string())?;
     let exclude = read_user_list("list-exclude-user.txt".to_string())?;
     let ips = read_user_list("ipset-exclude-user.txt".to_string())?;
@@ -2199,8 +2200,11 @@ fn export_backup_file() -> Result<bool, String> {
         ips,
     };
 
-    let content = serde_json::to_string_pretty(&backup)
-        .map_err(|e| format!("Не удалось сериализовать резервную копию: {}", e))?;
+    let mut document = serde_json::to_value(&backup).map_err(|e| e.to_string())?;
+    document["appearance"] = serde_json::to_value(appearance::load_appearance_preferences(app.clone())?).map_err(|e| e.to_string())?;
+    document["ui_preferences"] = serde_json::to_value(ui_preferences::load_ui_preferences(app.clone())?).map_err(|e| e.to_string())?;
+    document["test_targets"] = serde_json::Value::String(strategy_test::load_custom_test_targets(app)?);
+    let content = serde_json::to_string_pretty(&document).map_err(|e| e.to_string())?;
 
     let file_path = rfd::FileDialog::new()
         .set_title("Сохранить резервную копию...")
@@ -2219,7 +2223,7 @@ fn export_backup_file() -> Result<bool, String> {
 
 /// Imports all lists (include, exclude, ips) from a JSON backup file
 #[tauri::command]
-fn import_backup_file() -> Result<Option<BackupData>, String> {
+fn import_backup_file(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
     let file_path = rfd::FileDialog::new()
         .set_title("Восстановить резервную копию...")
         .add_filter("JSON Files (*.json)", &["json"])
@@ -2230,15 +2234,47 @@ fn import_backup_file() -> Result<Option<BackupData>, String> {
             .map_err(|e| format!("Не удалось прочитать файл резервной копии: {}", e))?;
 
         let backup = BackupData::parse(&content)?;
-        let paths = [
-            resolve_list_path("list-general-user.txt")?,
-            resolve_list_path("list-exclude-user.txt")?,
-            resolve_list_path("ipset-exclude-user.txt")?,
-        ];
-        backup.restore(&paths)?;
-
-        // Return the committed snapshot so the UI can render it immediately.
-        Ok(Some(backup))
+        let document: serde_json::Value = serde_json::from_str(content.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+        let mut extra = Vec::<(PathBuf, Vec<u8>)>::new();
+        if let Some(value) = document.get("appearance").filter(|v| !v.is_null()) {
+            let prefs: appearance::AppearancePreferences = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            appearance::validate_preferences(&prefs)?;
+            extra.push((ui_preferences::path(&app, "appearance.json")?, serde_json::to_vec_pretty(&prefs).map_err(|e| e.to_string())?));
+        }
+        if let Some(value) = document.get("ui_preferences").filter(|v| !v.is_null()) {
+            let mut prefs = ui_preferences::load_ui_preferences(app.clone())?.unwrap_or_default();
+            let imported: ui_preferences::Preferences = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            ui_preferences::validate(&imported)?;
+            prefs.extend(imported);
+            extra.push((ui_preferences::path(&app, "ui-preferences.json")?, serde_json::to_vec_pretty(&prefs).map_err(|e| e.to_string())?));
+        }
+        if let Some(value) = document.get("test_targets").filter(|v| !v.is_null()) {
+            if strategy_test::is_running() { return Err("wizard_error_already_running".into()); }
+            let targets = value.as_str().ok_or("Invalid test targets")?;
+            strategy_test::validate_custom_targets(targets)?;
+            extra.push((strategy_test::custom_targets_path(&app)?, targets.as_bytes().to_vec()));
+        }
+        let paths = [resolve_list_path("list-general-user.txt")?, resolve_list_path("list-exclude-user.txt")?, resolve_list_path("ipset-exclude-user.txt")?];
+        let originals = extra.iter().map(|(path, _)| match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }).collect::<Result<Vec<_>, _>>()?;
+        let mut written = 0;
+        let outcome = (|| {
+            for (path, data) in &extra { ui_preferences::atomic_write(path, data)?; written += 1; }
+            backup.restore(&paths)
+        })();
+        if let Err(mut error) = outcome {
+            for ((path, _), original) in extra.iter().zip(originals).take(written) {
+                let result = if let Some(bytes) = original { ui_preferences::atomic_write(path, &bytes) } else { std::fs::remove_file(path).map_err(|e| e.to_string()) };
+                if let Err(rollback) = result { error.push_str(&format!("; rollback failed: {rollback}")); }
+            }
+            return Err(error);
+        }
+        let mut restored = serde_json::to_value(backup).map_err(|e| e.to_string())?;
+        restored["extended"] = serde_json::Value::Bool(!extra.is_empty());
+        Ok(Some(restored))
     } else {
         Ok(None)
     }
@@ -3681,32 +3717,28 @@ struct SiteCheckResult {
     http_code: Option<u16>,
     http_message: String,
     ping_ms: Option<u32>,
+    port: u16,
     is_zapret_running: bool,
 }
 
 #[tauri::command]
 async fn check_site(domain: String, state: State<'_, AppState>) -> Result<SiteCheckResult, String> {
-    let domain_clean = domain
-        .trim()
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .to_string();
-
-    if domain_clean.is_empty() {
-        return Err("Empty domain".to_string());
+    let input = domain.trim();
+    let url = reqwest::Url::parse(&if input.contains("://") { input.to_owned() } else { format!("https://{input}") })
+        .map_err(|_| "site_checker_invalid_domain".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+        return Err("site_checker_invalid_domain".into());
     }
+    let domain_clean = url.host_str().ok_or("site_checker_invalid_domain")?.trim_matches(['[',']']).to_string();
+    let port = url.port_or_known_default().ok_or("site_checker_invalid_domain")?;
 
     let status = get_zapret_status(state);
     let zapret_running = status.running;
 
     // 1. DNS Resolution
-    let dns_result = tokio::net::lookup_host(format!("{}:443", domain_clean)).await;
     let mut ips = Vec::new();
-    let (dns_status, dns_message) = match dns_result {
-        Ok(addrs) => {
+    let (dns_status, dns_message) = match tokio::time::timeout(std::time::Duration::from_secs(5), tokio::net::lookup_host((domain_clean.as_str(), port))).await {
+        Ok(Ok(addrs)) => {
             for addr in addrs {
                 let socket_addr: std::net::SocketAddr = addr;
                 let ip_str = socket_addr.ip().to_string();
@@ -3720,27 +3752,36 @@ async fn check_site(domain: String, state: State<'_, AppState>) -> Result<SiteCh
                 ("ok".to_string(), format!("Resolved {} IPs", ips.len()))
             }
         }
-        Err(e) => ("error".to_string(), format!("DNS resolution failed: {}", e)),
+        Ok(Err(e)) => ("error".to_string(), format!("DNS resolution failed: {}", e)),
+        Err(_) => ("error".to_string(), "DNS timeout".to_string()),
     };
 
     // 2. TCP connection test (Ping)
     let mut ping_ms = None;
+    let start = std::time::Instant::now();
     if !ips.is_empty() {
-        let ip = &ips[0];
-        if let Ok(socket_addr) = format!("{}:443", ip).parse::<std::net::SocketAddr>() {
-            let start = std::time::Instant::now();
-            let connect_timeout = std::time::Duration::from_secs(3);
-            if let Ok(Ok(_)) =
-                tokio::time::timeout(connect_timeout, tokio::net::TcpStream::connect(socket_addr))
-                    .await
-            {
-                ping_ms = Some(start.elapsed().as_millis() as u32);
+        let connections = async {
+            for ip in &ips {
+                if let Ok(ip) = ip.parse::<std::net::IpAddr>() {
+                    if let Ok(Ok(_)) = tokio::time::timeout(std::time::Duration::from_millis(900), tokio::net::TcpStream::connect(std::net::SocketAddr::new(ip, port))).await { return true; }
+                }
             }
-        }
+            false
+        };
+        if matches!(tokio::time::timeout(std::time::Duration::from_secs(3), connections).await, Ok(true)) { ping_ms = Some(start.elapsed().as_millis() as u32); }
     }
-
-    // 3. HTTPS GET test (moved to frontend JS for accurate browser SNI/TLS/proxy compatibility)
-    let (http_status, http_code, http_message) = ("".to_string(), None, "".to_string());
+    let (http_status, http_code, http_message) = if ips.is_empty() {
+        ("error".into(), None, "DNS resolution failed".into())
+    } else {
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().map_err(|e| e.to_string())?;
+        match client.get(url).send().await {
+            Ok(response) => {
+                let code = response.status().as_u16();
+                (if code >= 400 { "http_error" } else { "accessible" }.into(), Some(code), String::new())
+            }
+            Err(e) => ("blocked".into(), None, if e.is_timeout() { "timeout" } else { "connection_failed" }.into()),
+        }
+    };
 
     Ok(SiteCheckResult {
         domain: domain_clean,
@@ -3751,6 +3792,7 @@ async fn check_site(domain: String, state: State<'_, AppState>) -> Result<SiteCh
         http_code,
         http_message,
         ping_ms,
+        port,
         is_zapret_running: zapret_running,
     })
 }
@@ -3973,6 +4015,10 @@ struct SavedTestResults {
     timestamp: String, // ISO 8601
     test_type: String,
     best: Option<String>,
+    #[serde(default)]
+    core_version: Option<String>,
+    #[serde(default)]
+    selected_strategy: Option<String>,
     results: Vec<TestResult>,
 }
 
@@ -3987,18 +4033,33 @@ fn test_results_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 #[tauri::command]
 fn save_test_results(app: tauri::AppHandle, payload: SavedTestResults) -> Result<(), String> {
-    let path = test_results_path(&app)?;
-    let json = serde_json::to_string_pretty(&payload)
-        .map_err(|e| format!("Failed to serialize test results: {}", e))?;
-    std::fs::write(&path, json).map_err(|e| format!("Failed to write test results: {}", e))?;
-    Ok(())
+    let path = ui_preferences::path(&app, "test_history.json")?;
+    let mut history: Vec<SavedTestResults> = ui_preferences::read_json(&path)?.unwrap_or_else(|| {
+        load_legacy_test_results(&app).into_iter().collect()
+    });
+    history.retain(|item| item.timestamp != payload.timestamp);
+    history.insert(0, payload);
+    history.truncate(10);
+    ui_preferences::write_json(&path, &history)
 }
-
+fn load_legacy_test_results(app: &tauri::AppHandle) -> Option<SavedTestResults> {
+    ui_preferences::read_json(&test_results_path(app).ok()?).ok().flatten()
+}
+#[tauri::command]
+fn load_test_history(app: tauri::AppHandle) -> Result<Vec<SavedTestResults>, String> {
+    Ok(ui_preferences::read_json(&ui_preferences::path(&app, "test_history.json")?)?.unwrap_or_else(|| load_legacy_test_results(&app).into_iter().collect()))
+}
 #[tauri::command]
 fn load_test_results(app: tauri::AppHandle) -> Option<SavedTestResults> {
-    let path = test_results_path(&app).ok()?;
-    let raw = std::fs::read_to_string(&path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let history = load_test_history(app).ok()?;
+    let index = history.iter().position(|report| report.selected_strategy.is_none()).unwrap_or(0);
+    history.into_iter().nth(index)
+}
+#[tauri::command]
+fn export_test_report(content: String, format: String) -> Result<bool, String> {
+    if !matches!(format.as_str(), "txt" | "csv") || content.len() > 32 * 1024 * 1024 { return Err("Invalid report".into()); }
+    let path = rfd::FileDialog::new().add_filter("Report", &[format.as_str()]).set_file_name(format!("zapret-report.{format}")).save_file();
+    if let Some(path) = path { std::fs::write(path, content).map_err(|e| e.to_string())?; Ok(true) } else { Ok(false) }
 }
 
 /// Cancels a running test process
@@ -4012,7 +4073,8 @@ fn cancel_tests(app: tauri::AppHandle) {
 async fn run_tests(
     app: tauri::AppHandle,
     test_type: String,
-    _test_mode: String,
+    test_mode: String,
+    strategy: Option<String>,
 ) -> Result<Vec<TestResult>, String> {
     privileges::require("tests")?;
     let dir = find_binaries_dir();
@@ -4024,6 +4086,7 @@ async fn run_tests(
         &dir,
         manager.provider(),
         &test_type,
+        if test_mode == "selected" { Some(strategy.as_deref().ok_or("wizard_no_strategies")?) } else { None },
         &GameFilterSettings {
             mode: filters.game_filter,
             tcp_range: filters.game_tcp_range,
@@ -4334,6 +4397,7 @@ fn graceful_exit(app: &tauri::AppHandle) {
     if EXIT_IN_PROGRESS.swap(true, Ordering::AcqRel) {
         return;
     }
+    let _ = ui_preferences::save_window(app);
 
     let state = app.state::<AppState>();
     let dll_path = find_binaries_dir().join("bin").join("WinDivert.dll");
@@ -4427,6 +4491,7 @@ fn fit_initial_window_height(window: tauri::WebviewWindow, height: u32) -> tauri
     if window.label() != "main" || window.is_visible()? || window.is_maximized()? {
         return Ok(());
     }
+    if ui_preferences::restore_window(&window)? { return Ok(()); }
     if let Some(monitor) = window.current_monitor()? {
         let width = window.inner_size()?.width;
         let minimum = window_config(window.app_handle()).min_height.unwrap_or(1.0);
@@ -4506,6 +4571,7 @@ fn show_app_window(app: tauri::AppHandle, force: bool) -> Result<(), String> {
     if let Some(main) = app.get_webview_window("main") {
         main.show().map_err(|e| e.to_string())?;
         main.set_focus().map_err(|e| e.to_string())?;
+        let _ = ui_preferences::save_window(&app);
     }
     Ok(())
 }
@@ -4844,6 +4910,7 @@ pub fn run() {
                     let _ = window.emit("setup-close-requested", ());
                     return;
                 }
+                let _ = ui_preferences::save_window(window.app_handle());
                 window.hide().unwrap();
                 api.prevent_close();
 
@@ -4976,7 +5043,12 @@ pub fn run() {
             add_to_user_list,
             remove_from_user_list,
             save_user_list_to_file,
+            ui_preferences::load_ui_preferences,
+            ui_preferences::save_ui_preferences,
+            ui_preferences::remember_window_geometry,
             appearance::get_windows_palette,
+            appearance::load_appearance_preferences,
+            appearance::save_appearance_preferences,
             appearance::export_theme_file,
             appearance::import_theme_file,
             export_backup_file,
@@ -4997,6 +5069,8 @@ pub fn run() {
             precheck_tests,
             save_test_results,
             load_test_results,
+            load_test_history,
+            export_test_report,
             strategy_test::load_custom_test_targets,
             strategy_test::save_custom_test_targets,
             update_tray_translations,

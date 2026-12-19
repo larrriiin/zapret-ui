@@ -23,3 +23,10 @@
 @media (max-width: 600px) {
   .test-report-target { grid-template-columns: minmax(0, 1fr); }
 }
+
+.test-report-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.test-report-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-left: auto; }
+.test-report-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 215px); gap: 8px; }
+.test-report-history:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.test-report-filters select, .test-report-history select { appearance: auto; width: 100%; min-width: 0; }
+@media (max-width: 600px) { .test-report-filters, .test-report-history:not([hidden]) { grid-template-columns: minmax(0, 1fr); } }

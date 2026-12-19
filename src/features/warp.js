@@ -1,3 +1,4 @@
+import { preferences } from '../lib/preferences.js';
 import { $, invoke } from '../lib/core.js';
 import { t, onLangChange, translateDOM } from '../lib/i18n.js';
 import markup from '../components/warp.html?raw';
@@ -113,7 +114,7 @@ function render() {
   setWarpSummary(Boolean(s?.installed && s?.connected && !requestError && !s?.error));
   if (typeof s?.installed === 'boolean' && s.installed !== lastInstalled) {
     lastInstalled = s.installed;
-    try { localStorage.setItem(INSTALLED_KEY, String(lastInstalled)); } catch { /* Storage is optional. */ }
+    try { preferences.setItem(INSTALLED_KEY, String(lastInstalled)); } catch { /* Storage is optional. */ }
   }
   layout(lastInstalled || wireSock?.installed() === true);
   const status = operation || (requestError || operationError ? 'error' : s?.state) || 'detecting';
@@ -400,7 +401,7 @@ export function initWarp() {
     warpRules: () => ({ sites: snapshot?.sites?.domains || [], allowed: snapshot?.applications?.paths || [] }),
   };
   const openProfile = initWarpProfile(ruleOptions);
-  try { lastInstalled = localStorage.getItem(INSTALLED_KEY) === 'true'; } catch { /* Storage is optional. */ }
+  try { lastInstalled = preferences.getItem(INSTALLED_KEY) === 'true'; } catch { /* Storage is optional. */ }
   hero = document.querySelector('#section-home > section');
   zapret = hero.querySelector(':scope > .relative');
   zapret.classList.add('zapret-connection');

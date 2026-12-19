@@ -30,9 +30,11 @@ window.__TAURI__.core.invoke = async (command, args) => {
       localStorage.setItem('mock.targets', args.content);
       return;
     case 'precheck_tests': return { is_admin: true, service_installed: false, service_running: false, winws_running: false, strategies_count: 2 };
-    case 'run_tests': return structuredClone(report);
+    case 'run_tests': window.lastTestArgs = args; return structuredClone(args.testMode === 'selected' ? report.slice(0,1) : report);
+    case 'export_test_report': window.exportedTestReport = args; return true;
     case 'load_test_results': return JSON.parse(localStorage.getItem('mock.testReport') || 'null');
-    case 'save_test_results': localStorage.setItem('mock.testReport', JSON.stringify(args.payload)); return;
+    case 'load_test_history': return JSON.parse(localStorage.getItem('mock.testHistory') || '[]');
+    case 'save_test_results': { const history = JSON.parse(localStorage.getItem('mock.testHistory') || '[]'); localStorage.setItem('mock.testHistory', JSON.stringify([args.payload,...history].slice(0,10))); localStorage.setItem('mock.testReport', JSON.stringify(args.payload)); return; }
     default: return original(command, args);
   }
 };

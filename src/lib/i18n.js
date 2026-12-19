@@ -1,3 +1,4 @@
+import { preferences } from './preferences.js';
 import enDict from '../i18n/en.js';
 import ruDict from '../i18n/ru.js';
 import { $, invoke } from './core.js';
@@ -13,7 +14,7 @@ export function getCurrentLang() {
 }
 
 export function initI18n() {
-  const saved = localStorage.getItem(LANG_KEY);
+  const saved = preferences.getItem(LANG_KEY);
   if (saved && dicts[saved]) {
     currentLang = saved;
   } else {
@@ -65,7 +66,7 @@ export function onLangChange(fn) {
 export function setLanguage(lang) {
   if (lang !== 'ru' && lang !== 'en') return;
   currentLang = lang;
-  localStorage.setItem(LANG_KEY, currentLang);
+  preferences.setItem(LANG_KEY, currentLang);
   updatePageTranslations();
   for (const fn of changeListeners) {
     try { fn(currentLang); } catch (err) { console.error('i18n listener failed:', err); }

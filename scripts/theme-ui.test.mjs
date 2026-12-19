@@ -21,8 +21,18 @@ test('theme export is versioned, complete and validated', () => {
 
 test('theme UI: Windows colors, secondary accent, create/edit/import/export/persistence/delete', { timeout: 90000 }, async () => {
   const fixture = fileURLToPath(new URL('./fixtures/theme-ui.js', import.meta.url)).replaceAll('\\', '/');
+  let nativePreferences = null;
   const server = await createServer({ server: { port: 0 }, plugins: [{ name: 'theme-ui', configureServer(server) {
     server.middlewares.use(async (req, res, next) => {
+      if (req.url === '/theme-preferences-test') {
+        if (req.method === 'POST') {
+          let body = '';
+          for await (const chunk of req) body += chunk;
+          nativePreferences = JSON.parse(body);
+        }
+        res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(nativePreferences));
+        return;
+      }
       if (!req.url?.startsWith('/theme-test.html')) return next();
       try {
         const html = (await readFile(new URL('../src/index.html', import.meta.url), 'utf8')).replace('src="/main.js"', `src="/@fs/${fixture}"`);
@@ -41,8 +51,10 @@ test('theme UI: Windows colors, secondary accent, create/edit/import/export/pers
     const token = name => page.evaluate(name => getComputedStyle(document.documentElement).getPropertyValue('--color-'+name).trim(), name);
     await page.goto(`http://127.0.0.1:${server.config.server.port}/theme-test.html?lang=ru`);
     await page.locator('#theme-create').waitFor();
+    assert.equal(nativePreferences.preference, 'graphite'); // migrate legacy cache
     await page.locator('#theme-secondary-color').fill('#ffca85');
     assert.equal(await token('secondary'), '#ffca85');
+    await page.waitForFunction(async () => (await (await fetch('/theme-preferences-test')).json()).secondaryAccents.graphite === '#ffca85');
     await page.reload();
     await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--color-secondary').trim() === '#ffca85');
     await page.locator('#theme-secondary-reset').click();
@@ -59,6 +71,8 @@ test('theme UI: Windows colors, secondary accent, create/edit/import/export/pers
     await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--color-background').trim() === '#ffffff');
     await page.locator('input[name="theme-pref"][value="light"]').check();
     assert.equal(await token('secondary'), '#006b82');
+    await page.locator('input[name="accent-pref"][value="blue"]').check();
+    await page.locator('#theme-secondary-color').fill('#aabbcc');
     await page.locator('#theme-create').click();
     await page.locator('#theme-name').fill(sample.name);
     await page.locator('#theme-hex-primary').fill('bad');
@@ -72,19 +86,48 @@ test('theme UI: Windows colors, secondary accent, create/edit/import/export/pers
     assert.equal(await token('primary'), sample.colors.primary);
     assert.equal(await token('secondary'), sample.colors.secondary);
     assert.equal(await token('background'), sample.colors.background);
+    await page.waitForFunction(async () => (await (await fetch('/theme-preferences-test')).json()).preference.startsWith('custom:'));
+    // New browser context = no WebView localStorage from the previous process.
+    const fresh = await browser.newContext({ viewport:{width:900,height:750}, reducedMotion:'reduce' });
+    try {
+      const restarted = await fresh.newPage();
+      await restarted.goto(`http://127.0.0.1:${server.config.server.port}/theme-test.html?lang=ru`);
+      await restarted.locator('#theme-create').waitFor();
+      assert.equal(await restarted.locator('html').getAttribute('data-theme-preference'), 'custom');
+      assert.match(await restarted.locator('#theme-custom-list').textContent(), /Evening/);
+      assert.equal(await restarted.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-secondary').trim()), sample.colors.secondary);
+      await restarted.locator('input[name="theme-pref"][value="light"]').check();
+      assert.equal(await restarted.locator('input[name="accent-pref"][value="blue"]').isChecked(), true);
+      assert.equal(await restarted.locator('#theme-secondary-color').inputValue(), '#aabbcc');
+      await restarted.waitForFunction(async () => (await (await fetch('/theme-preferences-test')).json()).preference === 'light');
+      await restarted.evaluate(() => localStorage.clear());
+      await restarted.reload();
+      await restarted.locator('#theme-create').waitFor();
+      assert.equal(await restarted.locator('html').getAttribute('data-theme-preference'), 'light');
+      assert.equal(await restarted.locator('#theme-secondary-color').inputValue(), '#aabbcc');
+      await restarted.locator('input[name="theme-pref"][value="system"]').check();
+      await restarted.waitForFunction(async () => (await (await fetch('/theme-preferences-test')).json()).preference === 'system');
+      await restarted.evaluate(() => localStorage.clear());
+      await restarted.reload();
+      await restarted.locator('#theme-create').waitFor();
+      assert.equal(await restarted.locator('html').getAttribute('data-theme-preference'), 'system');
+      await restarted.locator('input[name="theme-pref"][value^="custom:"]').check();
+      await restarted.waitForFunction(async () => (await (await fetch('/theme-preferences-test')).json()).preference.startsWith('custom:'));
+    } finally { await fresh.close(); }
     await page.screenshot({path:'src-tauri/target/theme-qa/custom.png'});
-    const tray = await context.newPage();
+    const trayContext = await browser.newContext();
+    const tray = await trayContext.newPage();
     await tray.setViewportSize({ width:272, height:264 });
     await tray.addInitScript(() => {
       window.__TAURI__ = {
-        core: { invoke: async () => ({}) },
+        core: { invoke: async command => command === 'load_appearance_preferences' ? (await fetch('/theme-preferences-test')).json() : ({}) },
         event: { listen: async () => () => {} },
         window: { getCurrentWindow: () => ({}) },
       };
     });
     await tray.goto(`http://127.0.0.1:${server.config.server.port}/tray.html`);
     await tray.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--color-secondary').trim() === '#ffca85');
-    await tray.close();
+    await trayContext.close();
     await page.reload();
     await page.waitForFunction(() => document.documentElement.dataset.themePreference === 'custom');
     assert.equal(await token('secondary'), sample.colors.secondary);

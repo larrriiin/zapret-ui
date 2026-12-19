@@ -10,6 +10,11 @@ window.systemPalette = {
 };
 window.__TAURI__ = { core: { invoke: async (command, args) => {
   if (command === 'get_windows_palette') return window.systemPalette;
+  if (command === 'load_appearance_preferences') return (await fetch('/theme-preferences-test')).json();
+  if (command === 'save_appearance_preferences') {
+    await fetch('/theme-preferences-test', { method:'POST', body:JSON.stringify(args.preferences) });
+    return null;
+  }
   if (command === 'export_theme_file') { window.exportedTheme = args.content; return true; }
   if (command === 'import_theme_file') return window.importedTheme;
   return null;
@@ -20,6 +25,6 @@ localStorage.setItem('zapret_lang', params.get('lang') || 'ru');
 mountComponents();
 initI18n();
 initTheme();
-syncThemeFromStorage();
+await syncThemeFromStorage();
 document.getElementById('section-settings').classList.remove('hidden');
 document.documentElement.classList.remove('app-loading');

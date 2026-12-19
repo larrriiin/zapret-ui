@@ -125,13 +125,13 @@ test('ordinary startup, explicit elevation, cancellation, background rules and s
         await page.waitForFunction(() => !document.documentElement.classList.contains('app-loading'));
         await page.locator('#warp-card-initializing').waitFor({ state: 'visible' });
         assert.equal(await page.locator('#warp-card-controls').evaluate(el => el.inert), true);
-        assert.equal(await page.evaluate(() => {
+        const placement = await page.evaluate(() => {
           const fit = window.elevationCalls.findIndex(call => call.command === 'fit_initial_window_height');
           const show = window.elevationCalls.findIndex(call => call.command === 'show_app_window');
-          const content = document.getElementById('sections-host').getBoundingClientRect();
-          const home = document.getElementById('section-home').getBoundingClientRect();
-          return fit >= 0 && fit < show && window.elevationCalls[fit].args.height === Math.ceil(content.top + home.height + 24);
-        }), true);
+          return { fit, show, measured: window.elevationCalls[fit]?.args.height, expected: window.fitMeasuredHeight };
+        });
+        assert.ok(placement.fit >= 0 && placement.fit < placement.show, JSON.stringify(placement));
+        assert.equal(placement.measured, placement.expected, JSON.stringify(placement));
         await page.evaluate(() => window.finishWarpDetection());
         await page.locator('#warp-card').waitFor({ state: 'hidden' });
         await page.reload();
@@ -142,8 +142,7 @@ test('ordinary startup, explicit elevation, cancellation, background rules and s
         await page.waitForFunction(() => window.finishWireSockDetection && !document.documentElement.classList.contains('app-loading'));
         assert.equal(await page.locator('#aux-provider-switch').isVisible(), true);
         assert.equal(await page.evaluate(() => {
-          const rect = document.getElementById('section-home').getBoundingClientRect();
-          return window.elevationCalls.find(call => call.command === 'fit_initial_window_height').args.height === Math.ceil(rect.bottom + 24);
+          return window.elevationCalls.find(call => call.command === 'fit_initial_window_height').args.height === window.fitMeasuredHeight;
         }), true);
         await page.evaluate(() => window.finishWireSockDetection());
 

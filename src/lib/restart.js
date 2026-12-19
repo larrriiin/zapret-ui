@@ -52,25 +52,21 @@ export function showRestartStatus(message, isRestarting = false) {
 }
 
 export async function restartServiceIfRunning() {
-  const status = await invoke('get_zapret_status');
-  if (status.running && status.strategy) {
-    beginRestart(t('restart_overlay_desc'));
-    try {
-      await invoke('stop_zapret');
-      await new Promise((r) => setTimeout(r, 1000));
-      await invoke('start_zapret', { strategy: status.strategy, mode: status.mode || 'service' });
-      showRestartStatus(t('status_connected'));
+  if (state.restartInProgress || state.connectionInProgress) return false;
+  beginRestart(t('restart_overlay_desc'));
+  try {
+    const status = await invoke('get_zapret_status');
+    if (!status.running) return true;
+    await invoke('restart_zapret');
+    return true;
+  } catch (error) {
+    if (error?.code !== 'elevation_required') {
+      const { showAlert } = await import('./dom.js');
       endRestart();
-      if (pollStatus) {
-        await pollStatus();
-        setTimeout(() => pollStatus(), 2000);
-      }
-    } catch (err) {
-      console.error('Ошибка перезапуска:', err);
-      endRestart();
-      showRestartStatus(t('restart_failed') + ': ' + err);
+      await showAlert(t(String(error)), t('restart_zapret_failed'));
     }
-  }
+    return false;
+  } finally { endRestart(); if (pollStatus) await pollStatus(); }
 }
 
 export function updateRestartBanner() {

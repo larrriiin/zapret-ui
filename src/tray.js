@@ -1,4 +1,5 @@
 import './styles.css';
+import { initPreferences } from './lib/preferences.js';
 import './features/tray.css';
 import { syncThemeFromStorage } from './features/theme.js';
 import { initI18n, t, getCurrentLang, syncTrayLocalization } from './lib/i18n.js';
@@ -85,7 +86,8 @@ async function refresh(force = false) {
   finally { refreshing = false; }
 }
 async function open() {
-  syncThemeFromStorage(); initI18n(); document.documentElement.lang = getCurrentLang();
+  await initPreferences({ migrate: false });
+  await syncThemeFromStorage({ migrateLegacy: false }); initI18n(); document.documentElement.lang = getCurrentLang();
   selecting = false; document.activeElement?.blur();
   document.getElementById('tray-error').hidden = true;
   await syncTrayLocalization();
@@ -94,7 +96,8 @@ async function open() {
   host.focus();
 }
 await listen('tray-opening', () => open().catch(console.error));
-window.addEventListener('storage', () => { syncThemeFromStorage(); initI18n(); });
+await syncThemeFromStorage({ migrateLegacy: false });
+window.addEventListener('storage', () => { initI18n(); });
 window.addEventListener('contextmenu', event => event.preventDefault());
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape') { event.preventDefault(); win.hide(); return; }

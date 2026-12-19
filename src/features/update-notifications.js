@@ -1,3 +1,4 @@
+import { preferences } from '../lib/preferences.js';
 import { invoke } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
 
@@ -50,8 +51,8 @@ let openUpdates;
 export function notifyUpdates(data, open) {
   openUpdates = open;
   notifier ||= createUpdateNotifier({
-    read: () => localStorage.getItem(STORAGE_KEY),
-    write: value => localStorage.setItem(STORAGE_KEY, value),
+    read: () => preferences.getItem(STORAGE_KEY),
+    write: value => preferences.setItem(STORAGE_KEY, value),
     deliver: async (keys, current, { showNative, showModal }) => {
       const native = await invoke('notify_available_updates', {
         title: t('updates_notification_title'),

@@ -1,3 +1,4 @@
+import { preferences } from '../lib/preferences.js';
 import { $, invoke } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
 import { state } from '../lib/state.js';
@@ -20,7 +21,7 @@ export function setPollStatus(fn) { _pollStatus = fn; }
 
 export function readRememberedStrategy(storage) {
   try {
-    const value = (storage || globalThis.localStorage)?.getItem(LAST_STRATEGY_KEY);
+    const value = (storage || preferences)?.getItem(LAST_STRATEGY_KEY);
     return typeof value === 'string' && value.length > 0 ? value : '';
   } catch {
     return '';
@@ -47,7 +48,7 @@ export function setStrategyValue(value, label) {
   const sel = $('strategy-select');
   if (sel) sel.value = value;
   if (changed && value) {
-    try { localStorage.setItem(LAST_STRATEGY_KEY, value); } catch { /* Session-only selection. */ }
+    try { preferences.setItem(LAST_STRATEGY_KEY, value); } catch { /* Session-only selection. */ }
     if (globalThis.window?.__TAURI__) {
       invoke('remember_strategy_selection', { strategy: value }).catch((error) => {
         console.warn('Could not synchronize the selected strategy:', error);
@@ -118,7 +119,7 @@ export function findCachedResult(configName) {
 
 export function isCachedBest(configName) {
   const cached = state.cachedTestResults;
-  if (!cached || !cached.best) return false;
+  if (!cached || !cached.best || cached.selected_strategy) return false;
   return normConfigName(cached.best) === normConfigName(configName);
 }
 
@@ -133,7 +134,7 @@ export async function loadCachedTestResults() {
 
 function getFavorites() {
   try {
-    const raw = localStorage.getItem(FAVORITES_KEY);
+    const raw = preferences.getItem(FAVORITES_KEY);
     if (!raw) return new Set();
     const arr = JSON.parse(raw);
     return new Set(Array.isArray(arr) ? arr : []);
@@ -146,7 +147,7 @@ function toggleFavorite(name) {
   const favs = getFavorites();
   if (favs.has(name)) favs.delete(name);
   else favs.add(name);
-  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favs])); } catch {}
+  try { preferences.setItem(FAVORITES_KEY, JSON.stringify([...favs])); } catch {}
   renderStrategyList();
 }
 

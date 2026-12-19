@@ -1,9 +1,11 @@
+import { preferences, flushPreferences } from '../lib/preferences.js';
 import { $, invoke, getCurrentWindow } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
+import { flushThemePreferences } from './theme.js';
 
 const CLOSE_PREF_KEY = 'zapret.closePref'; // 'ask' | 'tray' | 'exit'
-const getClosePref = () => localStorage.getItem(CLOSE_PREF_KEY) || 'ask';
-const setClosePref = (v) => localStorage.setItem(CLOSE_PREF_KEY, v);
+const getClosePref = () => preferences.getItem(CLOSE_PREF_KEY) || 'ask';
+const setClosePref = (v) => preferences.setItem(CLOSE_PREF_KEY, v);
 
 async function initAdminStartupPreference() {
   const toggle = $('always-run-as-admin-toggle');
@@ -59,8 +61,8 @@ export function initTitlebar() {
 
     // Use win.close() (not win.hide()) so the Rust-side CloseRequested handler
     // runs and makes the tray icon visible + shows the "minimized" notification.
-    const doMinimizeToTray = () => { try { win.close(); } catch {} };
-    const doExit = () => invoke('exit_app').catch((err) => console.error('exit_app failed:', err));
+    const doMinimizeToTray = async () => { await flushThemePreferences(); await flushPreferences(); try { await win.close(); } catch {} };
+    const doExit = async () => { await flushThemePreferences(); await flushPreferences(); await invoke('exit_app').catch((err) => console.error('exit_app failed:', err)); };
 
     const updateMaximizeIcon = async () => {
       if (!tbMaxIcon) return;
@@ -75,7 +77,14 @@ export function initTitlebar() {
       try { await win.toggleMaximize(); } catch (e) { console.warn(e); }
       updateMaximizeIcon();
     });
-    try { win.onResized(() => updateMaximizeIcon()); } catch {}
+    let geometryTimer;
+    const rememberGeometry = () => {
+      clearTimeout(geometryTimer);
+      geometryTimer = setTimeout(async () => {
+        try { await invoke('remember_window_geometry'); } catch {}
+      }, 350);
+    };
+    try { win.onResized(() => { updateMaximizeIcon(); rememberGeometry(); }); win.onMoved(rememberGeometry); } catch {}
     updateMaximizeIcon();
 
     const hideCloseMenu = () => tbCloseMenu?.classList.add('hidden');

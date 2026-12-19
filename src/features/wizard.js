@@ -2,10 +2,10 @@ import { $, invoke, listen } from '../lib/core.js';
 import { t, onLangChange } from '../lib/i18n.js';
 import { escapeHtml } from '../lib/dom.js';
 import { state } from '../lib/state.js';
-import { setStrategyValue, loadStrategies } from './strategies.js';
+import { setStrategyValue, loadStrategies, getStrategyValue } from './strategies.js';
 import { pollStatus } from './status.js';
 import { requestAdmin } from './admin-check.js';
-import { targetReport, strategyReport, buildTestReport, testReportDate } from './strategy-test-report.js';
+import { targetReport, strategyReport, buildTestReport, buildTestCsv, testReportDate } from './strategy-test-report.js';
 import './strategy-test-report.css';
 
 const WizardState = { Hidden: 'hidden', Preflight: 'preflight', Progress: 'progress', Results: 'results' };
@@ -22,6 +22,10 @@ let testsRunning = false;
 let selectedTestType = 'combined';
 let wizardLastTestType = 'combined';
 let displayedReport = null;
+let selectedStrategy = null;
+let history = [];
+let prechecking = false;
+let reportGeneration = 0;
 let wizardUnlisten = { progress: null, configStart: null, best: null };
 
 function showWizardStep(step) {
@@ -52,6 +56,7 @@ async function startWizardProgress(testType) {
   const runTestsBtn = $('run-tests-btn');
   if (runTestsBtn) runTestsBtn.disabled = true;
   $('test-targets-btn').disabled = true;
+  $('run-selected-tests-btn').disabled = true;
   $('test-last-report-btn').disabled = true;
   showWizardStep(WizardState.Progress);
   $('wizard-overall-bar').style.width = '0%';
@@ -61,53 +66,60 @@ async function startWizardProgress(testType) {
   const logEl = $('wizard-log');
   logEl.innerHTML = '';
 
-  wizardUnlisten.progress = await listen('test-progress', (event) => {
-    const { line, messageKey, params, kind } = event.payload;
-    const row = document.createElement('div');
-    row.className = logColors[kind] || 'text-on-surface/80';
-    row.textContent = messageKey ? t(messageKey, params || {}) : line;
-    logEl.appendChild(row);
-    logEl.scrollTop = logEl.scrollHeight;
-  });
-  wizardUnlisten.configStart = await listen('test-config-start', (event) => {
-    const { index, total, name } = event.payload;
-    $('wizard-overall-counter').textContent = `${index} / ${total}`;
-    const pct = total > 0 ? Math.min(100, ((index - 1) / total) * 100) : 0;
-    $('wizard-overall-bar').style.width = `${pct}%`;
-    $('wizard-current-name').textContent = name;
-  });
-  wizardUnlisten.best = await listen('test-best', (event) => {
-    const { config } = event.payload;
-    $('wizard-best-so-far').classList.remove('hidden');
-    $('wizard-best-name').textContent = config;
-  });
-
-  const hero = $('hero-status');
-  if (hero) {
-    hero.textContent = t('testing');
-    hero.className = 'text-primary';
-  }
-  const header = $('header-status');
-  if (header) header.innerHTML = `<span class="text-primary">${t('status_label')}:</span> <span class="text-primary">${t('testing')}</span>`;
-
   try {
-    const results = await invoke('run_tests', { testType, testMode: 'all' });
+    wizardUnlisten.progress = await listen('test-progress', (event) => {
+      const { line, messageKey, params, kind } = event.payload;
+      const row = document.createElement('div');
+      row.className = logColors[kind] || 'text-on-surface/80';
+      row.textContent = messageKey ? t(messageKey, params || {}) : line;
+      logEl.appendChild(row);
+      logEl.scrollTop = logEl.scrollHeight;
+    });
+    wizardUnlisten.configStart = await listen('test-config-start', (event) => {
+      const { index, total, name } = event.payload;
+      $('wizard-overall-counter').textContent = `${index} / ${total}`;
+      const pct = total > 0 ? Math.min(100, ((index - 1) / total) * 100) : 0;
+      $('wizard-overall-bar').style.width = `${pct}%`;
+      $('wizard-current-name').textContent = name;
+    });
+    wizardUnlisten.best = await listen('test-best', (event) => {
+      const { config } = event.payload;
+      $('wizard-best-so-far').classList.remove('hidden');
+      $('wizard-best-name').textContent = config;
+    });
+
+    const hero = $('hero-status');
+    if (hero) {
+      hero.textContent = t('testing');
+      hero.className = 'text-primary';
+    }
+    const header = $('header-status');
+    if (header) header.innerHTML = `<span class="text-primary">${t('status_label')}:</span> <span class="text-primary">${t('testing')}</span>`;
+
+    const results = await invoke('run_tests', { testType, testMode: selectedStrategy ? 'selected' : 'all', strategy: selectedStrategy });
     $('wizard-overall-bar').style.width = '100%';
     results.sort((a, b) => (b.score || 0) - (a.score || 0));
     const best = results.find(r => !r.incomplete && (r.http_ok > 0 || r.ping_ok > 0)) || null;
     const payload = {
       timestamp: new Date().toISOString(),
       test_type: testType,
+      selected_strategy: selectedStrategy,
+      core_version: await invoke('get_local_version_cmd').catch(() => null),
       best: best ? best.config : null,
       results,
     };
-    try { await invoke('save_test_results', { payload }); } catch (err) { console.warn('save_test_results failed:', err); }
-    state.cachedTestResults = payload;
+    let saveError;
+    try { await invoke('save_test_results', { payload }); } catch (err) { saveError = err; }
+    if (!selectedStrategy || !state.cachedTestResults || state.cachedTestResults.selected_strategy) state.cachedTestResults = payload;
+    history = [payload, ...history.filter(item => item.timestamp !== payload.timestamp)].slice(0,10);
     renderWizardResults(payload);
+    if (!saveError) void refreshHistory();
+    else { $('wizard-apply-error').textContent = `${t('test_history_save_failed')}: ${saveError}`; $('wizard-apply-error').hidden = false; }
     await loadStrategies();
   } catch (err) {
     const logBox = $('wizard-log');
     if (logBox) {
+      logBox.closest('details').open = true;
       const row = document.createElement('div');
       row.className = 'text-error-dim';
       row.textContent = `${t('error')}: ${t(String(err))}`;
@@ -119,19 +131,36 @@ async function startWizardProgress(testType) {
     testsRunning = false;
     if (runTestsBtn) runTestsBtn.disabled = false;
     $('test-targets-btn').disabled = false;
+    $('run-selected-tests-btn').disabled = false;
     $('test-last-report-btn').disabled = false;
     await pollStatus();
   }
 }
 
-function renderWizardResults(payload) {
+function renderHistory() {
+  const select = $('wizard-history-select');
+  $('wizard-history').hidden = history.length < 2;
+  select.replaceChildren(...history.map((item, index) => new Option(testReportDate(item) + (item.selected_strategy ? ` - ${item.selected_strategy}` : ''), index)));
+  select.value = String(Math.max(0, history.findIndex(item => item.timestamp === displayedReport?.timestamp)));
+}
+async function refreshHistory() {
+  const generation = ++reportGeneration;
+  try { const items = await invoke('load_test_history'); if (generation === reportGeneration && Array.isArray(items)) history = items; } catch {}
+  renderHistory();
+}
+function renderWizardResults(payload, filtering = false) {
+  const changed = displayedReport !== payload;
   displayedReport = payload;
+  if (changed) { $('wizard-report-search').value = ''; $('wizard-report-filter').value = 'all'; }
+  if (!filtering) $('wizard-apply-error').hidden = true;
   const results = payload?.results || [];
   const best = results.find(r => r.config === payload?.best && !r.incomplete);
   wizardLastTestType = payload?.test_type || selectedTestType;
   showWizardStep(WizardState.Results);
   $('wizard-report-date').textContent = testReportDate(payload);
   $('wizard-copy-report-btn').disabled = !results.length;
+  $('wizard-export-txt').disabled = $('wizard-export-csv').disabled = !results.length;
+  renderHistory();
   $('wizard-copy-report-label').textContent = t('copy_report');
   const box = $('wizard-best-box');
   if (best) {
@@ -139,15 +168,18 @@ function renderWizardResults(payload) {
     $('wizard-best-final-name').textContent = best.config.replace(/\.bat$/i, '');
     $('wizard-best-final-meta').textContent = strategyReport(best);
     const applyBest = async (mode) => {
+      const buttons = [$('wizard-apply-service-btn'), $('wizard-apply-temp-btn')];
+      buttons.forEach(button => button.disabled = true);
+      $('wizard-apply-error').hidden = true;
       try {
         const strategyName = best.config.replace(/\.bat$/i, '');
-        setStrategyValue(strategyName, strategyName);
         await invoke('start_zapret', { strategy: strategyName, mode });
+        setStrategyValue(strategyName, strategyName);
+        showWizardStep(WizardState.Hidden);
       } catch (err) {
-        console.error('Apply best failed:', err);
-      }
-      showWizardStep(WizardState.Hidden);
-      await pollStatus();
+        $('wizard-apply-error').textContent = `${t('error')}: ${t(String(err))}`;
+        $('wizard-apply-error').hidden = false;
+      } finally { buttons.forEach(button => button.disabled = false); await pollStatus(); }
     };
     $('wizard-apply-service-btn').onclick = () => applyBest('service');
     $('wizard-apply-temp-btn').onclick = () => applyBest('temporary');
@@ -162,11 +194,19 @@ function renderWizardResults(payload) {
     list.textContent = t('test_report_empty');
     return;
   }
+  const query = $('wizard-report-search').value.trim().toLowerCase();
+  const filter = $('wizard-report-filter').value;
+  const active = query || filter !== 'all';
   results.forEach(r => {
+    const targets = (r.targets || []).filter(target => {
+      const status = targetReport(target).status;
+      return (!query || `${target.name} ${target.endpoint}`.toLowerCase().includes(query)) && (filter === 'all' || status === filter || (filter === 'partial' && status === 'http_error'));
+    });
+    if (active && !targets.length) return;
     const row = document.createElement('details');
     row.className = 'ui-disclosure test-report-strategy';
     row.dataset.config = r.config;
-    row.open = opened.has(r.config);
+    row.open = Boolean(active || (changed && best?.config === r.config) || (!changed && opened.has(r.config)));
     const icon = r.incomplete || r.status === 'partial' ? 'warning' : r.status === 'success' ? 'check_circle' : 'error';
     const isBest = best && r.config === best.config;
     const status = r.incomplete ? 'partial' : r.status;
@@ -184,7 +224,7 @@ function renderWizardResults(payload) {
         <span class="material-symbols-outlined ui-disclosure-chevron" aria-hidden="true">expand_more</span>
       </summary>
       <div class="test-report-targets">
-        ${r.targets?.length ? r.targets.map(target => {
+        ${targets.length ? targets.map(target => {
           const report = targetReport(target);
           return `<div class="test-report-target">
             <div class="min-w-0">
@@ -204,6 +244,7 @@ function renderWizardResults(payload) {
       </div>`;
     list.appendChild(row);
   });
+  if (!list.children.length) list.textContent = t('test_report_no_matches');
 }
 
 function initCustomTargets() {
@@ -212,6 +253,17 @@ function initCustomTargets() {
   const errorBox = $('test-targets-error');
   const save = $('test-targets-save');
   const cancel = $('test-targets-cancel');
+  const file = $('test-targets-file');
+  $('test-targets-import').addEventListener('click', () => { if (!loading && !saving) file.click(); });
+  file.addEventListener('change', async () => {
+    const selected = file.files?.[0]; file.value = '';
+    if (!selected || loading || saving) return;
+    try {
+      if (selected.size > 256 * 1024) throw new Error('test_targets_file_large');
+      const text = await selected.text();
+      if (dialog.open) input.value = [input.value.trim(), text.trim()].filter(Boolean).join('\n');
+    } catch (error) { errorMessage(error.message || error); }
+  });
   let loading = false;
   let saving = false;
 
@@ -311,7 +363,7 @@ function renderPreflight(blockers, testType) {
     try {
       await invoke('stop_zapret');
       await new Promise((r) => setTimeout(r, 1500));
-      await runWizard(testType);
+      await runWizard(testType, selectedStrategy);
     } catch (err) {
       console.error('stop_zapret failed:', err);
       fixBtn.disabled = false;
@@ -319,7 +371,10 @@ function renderPreflight(blockers, testType) {
   };
 }
 
-export async function runWizard(testType) {
+export async function runWizard(testType, strategy = null) {
+  if (testsRunning || prechecking) return;
+  selectedStrategy = strategy;
+  prechecking = true;
   showWizardStep(WizardState.Preflight);
   let pre;
   try {
@@ -328,8 +383,9 @@ export async function runWizard(testType) {
     console.error('precheck_tests failed:', err);
     showWizardStep(WizardState.Hidden);
     return;
-  }
+  } finally { prechecking = false; }
 
+  if ($('test-wizard-modal').classList.contains('hidden')) return;
   const blockers = [];
   if (!pre.is_admin) {
     showWizardStep(WizardState.Hidden);
@@ -358,9 +414,18 @@ export function getSelectedTestType() {
 
 export function initWizard() {
   initCustomTargets();
-  $('test-last-report-btn').addEventListener('click', () => {
-    if (!testsRunning) renderWizardResults(state.cachedTestResults);
+  $('test-last-report-btn').addEventListener('click', async () => {
+    if (!testsRunning) { await refreshHistory(); renderWizardResults(history[0] || state.cachedTestResults); }
   });
+  $('wizard-history-select').addEventListener('change', event => { const item = history[Number(event.target.value)]; if (item) renderWizardResults(item); });
+  $('wizard-report-search').addEventListener('input', () => renderWizardResults(displayedReport, true));
+  $('wizard-report-filter').addEventListener('change', () => renderWizardResults(displayedReport, true));
+  for (const format of ['txt','csv']) $('wizard-export-'+format).addEventListener('click', async () => {
+    if (!displayedReport?.results?.length) return;
+    try { await invoke('export_test_report', { format, content: format === 'csv' ? buildTestCsv(displayedReport) : buildTestReport(displayedReport) }); }
+    catch (err) { $('wizard-apply-error').textContent = `${t('error')}: ${err}`; $('wizard-apply-error').hidden = false; }
+  });
+  $('run-selected-tests-btn').addEventListener('click', () => { const strategy = getStrategyValue(); if (strategy) runWizard(selectedTestType, strategy); });
   $('wizard-copy-report-btn').addEventListener('click', copyTestReport);
   onLangChange(() => {
     if (!$('test-wizard-modal').classList.contains('hidden') &&
@@ -397,7 +462,7 @@ export function initWizard() {
     try { await invoke('cancel_tests'); } catch (err) { console.error('cancel_tests:', err); }
   });
   $('wizard-done-btn')?.addEventListener('click', () => showWizardStep(WizardState.Hidden));
-  $('wizard-rerun-btn')?.addEventListener('click', async () => { await runWizard(wizardLastTestType); });
+  $('wizard-rerun-btn')?.addEventListener('click', async () => { await runWizard(wizardLastTestType, displayedReport?.selected_strategy || null); });
 
   const cancelTestsBtn = $('cancel-tests-btn');
   cancelTestsBtn?.addEventListener('click', async () => {

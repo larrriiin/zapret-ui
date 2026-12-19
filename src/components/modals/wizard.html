@@ -67,12 +67,20 @@
 
         <!-- Step 3: Results -->
         <div id="wizard-results" class="hidden space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="test-report-toolbar">
                 <p id="wizard-report-date" class="text-xs text-on-surface-variant"></p>
-                <button id="wizard-copy-report-btn" class="ui-button ui-button-sm" type="button">
-                    <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
-                    <span id="wizard-copy-report-label" data-i18n="copy_report">Copy report</span>
-                </button>
+                <div class="test-report-actions">
+                    <button id="wizard-export-txt" class="ui-button ui-button-sm" type="button" data-i18n="test_export_txt">TXT</button>
+                    <button id="wizard-export-csv" class="ui-button ui-button-sm" type="button" data-i18n="test_export_csv">CSV</button>
+                    <button id="wizard-copy-report-btn" class="ui-button ui-button-sm" type="button">
+                        <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+                        <span id="wizard-copy-report-label" data-i18n="copy_report">Copy report</span>
+                    </button>
+                </div>
+            </div>
+            <div class="test-report-history" id="wizard-history" hidden>
+                <label for="wizard-history-select" class="text-xs self-center" data-i18n="test_history">History</label>
+                <select id="wizard-history-select" class="ui-field flex-1 min-w-0"></select>
             </div>
             <div id="wizard-best-box" class="hidden rounded-xl border border-secondary/50 p-4 bg-secondary/10">
                 <div class="flex items-center justify-between gap-3 flex-wrap">
@@ -93,9 +101,19 @@
                 </div>
             </div>
 
+            <p id="wizard-apply-error" class="text-sm text-error-dim" role="alert" hidden></p>
             <div>
                 <p class="text-xs uppercase tracking-widest text-on-surface-variant font-bold mb-2" data-i18n="wizard_results_title">Results</p>
                 <p class="text-xs text-on-surface-variant mb-3" data-i18n="test_report_explanation"></p>
+                <div class="test-report-filters mb-3">
+                    <input id="wizard-report-search" class="ui-field flex-1 min-w-0" type="search" data-i18n="test_report_search" data-i18n-attr="placeholder" placeholder="Search sites" aria-label="Search sites">
+                    <select id="wizard-report-filter" class="ui-field" data-i18n="test_report_filter" data-i18n-attr="aria-label" aria-label="Filter results">
+                        <option value="all" data-i18n="test_filter_all">All</option>
+                        <option value="success" data-i18n="test_report_passed">Accessible</option>
+                        <option value="partial" data-i18n="test_report_partial">Partial</option>
+                        <option value="failed" data-i18n="test_report_failed">Failed</option>
+                    </select>
+                </div>
                 <div id="wizard-results-list" class="space-y-2"></div>
             </div>
 
@@ -118,6 +136,8 @@
         spellcheck="false" autocomplete="off" placeholder="example.com&#10;https://example.org/path"></textarea>
     <p id="test-targets-error" role="alert" class="hidden text-sm text-error-dim mt-2 break-all"></p>
     <div class="flex flex-wrap justify-end gap-2 mt-4">
+        <input id="test-targets-file" type="file" accept=".txt,text/plain" hidden>
+        <button id="test-targets-import" class="ui-button mr-auto" type="button" data-i18n="test_targets_import">Import TXT</button>
         <button id="test-targets-cancel" class="ui-button" type="button" data-i18n="cancel"></button>
         <button id="test-targets-save" class="ui-button ui-button-primary" type="button" data-i18n="save"></button>
     </div>

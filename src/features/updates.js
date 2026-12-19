@@ -67,6 +67,8 @@ async function downloadAndInstallUIUpdate(event, updateObj) {
   try {
     btn.disabled = true;
     btn.innerHTML = `<span class="material-symbols-outlined text-sm animate-spin" aria-hidden="true">refresh</span><span>${t('downloading_installing')}</span>`;
+    await (await import('../lib/preferences.js')).flushPreferences();
+    if (typeof window.matchMedia === 'function') await (await import('./theme.js')).flushThemePreferences();
     await updateObj.downloadAndInstall();
     btn.innerHTML = t('update_installed_restarting');
   } catch (err) {

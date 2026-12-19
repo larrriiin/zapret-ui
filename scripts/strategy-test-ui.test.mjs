@@ -49,10 +49,11 @@ test('custom target editor and persisted detailed report at minimum window size 
       };
       await page.goto(`http://127.0.0.1:${server.config.server.port}/strategy-test-ui.html?theme=${theme}&lang=${lang}`);
       await navigate();
-      const heading = await page.locator('#test-targets-btn').locator('xpath=../../h3').boundingBox();
-      const targets = await page.locator('#test-targets-btn').boundingBox();
-      const report = await page.locator('#test-last-report-btn').boundingBox();
-      const run = await page.locator('#run-tests-btn').boundingBox();
+      const { heading, targets, report, run } = await page.evaluate(() => {
+        const rect = element => element.getBoundingClientRect().toJSON();
+        const targets = document.getElementById('test-targets-btn');
+        return { heading:rect(targets.parentElement.parentElement.querySelector('h3')), targets:rect(targets), report:rect(document.getElementById('test-last-report-btn')), run:rect(document.getElementById('run-tests-btn')) };
+      });
       assert.ok(heading.x + heading.width < targets.x && targets.x + targets.width < report.x);
       assert.ok(Math.abs(heading.y + heading.height / 2 - targets.y - targets.height / 2) < 2);
       assert.ok(Math.abs(targets.y - report.y) < 2 && Math.abs(report.x + report.width - run.x - run.width) < 2);
@@ -63,7 +64,9 @@ test('custom target editor and persisted detailed report at minimum window size 
       await page.locator('#test-targets-save').click();
       await page.locator('#test-targets-error').waitFor({ state: 'visible' });
       assert.match(await page.locator('#test-targets-error').textContent(), /2/);
-      await page.locator('#test-targets-input').fill('example.com\nhttps://example.net/path');
+      await page.locator('#test-targets-input').fill('example.com');
+      await page.locator('#test-targets-file').setInputFiles({ name:'targets.txt', mimeType:'text/plain', buffer:Buffer.from('https://example.net/path') });
+      await page.waitForFunction(() => document.getElementById('test-targets-input').value.includes('https://example.net/path'));
       await page.screenshot({ path: `src-tauri/target/strategy-test-qa/targets-${theme}.png` });
       await page.locator('#test-targets-save').click();
       await page.locator('#test-targets-dialog').waitFor({ state: 'hidden' });
@@ -80,11 +83,20 @@ test('custom target editor and persisted detailed report at minimum window size 
       await page.locator('#wizard-results').waitFor({ state: 'visible' });
       const summary = page.locator('#wizard-results-list details summary').first();
       await summary.focus();
-      await page.keyboard.press('Enter');
+      assert.equal(await summary.locator('..').getAttribute('open'), '');
       await page.locator('#wizard-results-list details[open]').waitFor();
       assert.match(await page.locator('#wizard-results-list details[open]').textContent(), /403/);
       assert.match(await page.locator('#wizard-results-list details[open]').textContent(), /TCP :443/);
       assert.equal(await page.locator('#wizard-results-list details[open] [data-status="failed"]').count(), 3);
+      await page.locator('#wizard-report-search').fill('example.net');
+      assert.equal(await page.locator('.test-report-target').count(),1);
+      await page.locator('#wizard-report-filter').selectOption('success');
+      assert.equal(await page.locator('.test-report-target').count(),0);
+      await page.locator('#wizard-report-search').fill('');
+      await page.locator('#wizard-report-filter').selectOption('all');
+      await page.locator('#wizard-export-csv').click();
+      await page.waitForFunction(() => window.exportedTestReport?.format === 'csv');
+      assert.match(await page.evaluate(() => window.exportedTestReport.content), /example.net/);
       await page.screenshot({ path: `src-tauri/target/strategy-test-qa/report-${theme}.png` });
       await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
         configurable: true, value: { writeText: async text => { window.copiedReport = text; } },
@@ -97,10 +109,18 @@ test('custom target editor and persisted detailed report at minimum window size 
       await navigate();
       await page.locator('#test-last-report-btn').click();
       await page.locator('#wizard-results').waitFor({ state: 'visible' });
-      await page.locator('#wizard-results-list details summary').first().click();
+      await page.locator('#wizard-results-list details[open]').waitFor();
       assert.match(await page.locator('#wizard-results-list details[open]').textContent(), /Example site/);
       const bounds = await page.locator('#test-wizard-modal .ui-dialog-surface').boundingBox();
       assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 900 && bounds.y + bounds.height <= 750);
+      await page.locator('#wizard-done-btn').click();
+      await page.locator('#run-selected-tests-btn').click();
+      await page.locator('#wizard-results').waitFor({state:'visible'});
+      assert.equal(await page.evaluate(() => window.lastTestArgs.testMode), 'selected');
+      assert.ok(await page.evaluate(() => window.lastTestArgs.strategy));
+      await page.locator('#wizard-history-select').waitFor({state:'visible'});
+      await page.locator('#wizard-history-select').selectOption('1');
+      assert.equal(await page.locator('#wizard-results-list > details').count(),2);
       assert.deepEqual(errors, []);
       await page.close();
     }

@@ -45,6 +45,7 @@ test('hidden-window startup sends a native notification, with no background moda
       if (command === 'get_telegram_status') return { installed: false };
       if (command === 'check_tunnel_updates') return { warp: null, wiresock: null };
       if (command === 'notify_available_updates') return true;
+      if (command === 'save_ui_preferences') return null;
       throw new Error(command);
     } },
   } };

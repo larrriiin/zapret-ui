@@ -231,7 +231,7 @@ fn load_standard_targets(root: &Path) -> Vec<Target> {
 
 // Keep user targets outside the managed core directory so updates and rollbacks
 // cannot overwrite them. The original targets.txt remains the standard suite.
-fn custom_targets_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn custom_targets_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     Ok(dir.join("strategy_test_targets.txt"))
 }
@@ -279,6 +279,10 @@ fn parse_custom_targets(content: &str) -> Result<Vec<Target>, String> {
     Ok(targets)
 }
 
+pub(crate) fn validate_custom_targets(content: &str) -> Result<(), String> {
+    if content.len() > 256 * 1024 { return Err("test_targets_file_large".into()); }
+    parse_custom_targets(content).map(|_| ())
+}
 #[tauri::command]
 pub(crate) fn save_custom_test_targets(
     app: tauri::AppHandle,
@@ -287,7 +291,7 @@ pub(crate) fn save_custom_test_targets(
     if is_running() {
         return Err("wizard_error_already_running".into());
     }
-    parse_custom_targets(&content)?;
+    validate_custom_targets(&content)?;
     let path = custom_targets_path(&app)?;
     let dir = path.parent().ok_or("Missing app data directory")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -517,6 +521,7 @@ pub async fn run(
     root: &Path,
     provider: &dyn CoreProvider,
     test_type: &str,
+    selected_strategy: Option<&str>,
     game_filter: &crate::core::GameFilterSettings,
 ) -> Result<Vec<TestResult>, String> {
     let _guard = TestGuard::acquire()?;
@@ -526,7 +531,10 @@ pub async fn run(
         "combined" => TestKind::Combined,
         _ => return Err("wizard_error_invalid_test_type".to_string()),
     };
-    let strategies = provider.strategies()?;
+    let mut strategies = provider.strategies()?;
+    if let Some(selected) = selected_strategy {
+        strategies.retain(|name| name == selected);
+    }
     if strategies.is_empty() {
         return Err("wizard_no_strategies".to_string());
     }

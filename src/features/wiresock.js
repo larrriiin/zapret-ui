@@ -1,3 +1,4 @@
+import { preferences } from '../lib/preferences.js';
 import { $, invoke, listen } from '../lib/core.js';
 import { showConfirm } from '../lib/dom.js';
 import { getCurrentLang, t } from '../lib/i18n.js';
@@ -13,11 +14,11 @@ const PROVIDER_KEY = 'zapret.tunnelProvider';
 const LAST_PROFILE_KEY = 'zapret.wiresock.lastConnected';
 
 function stored(key) {
-  try { return localStorage.getItem(key) || ''; } catch { return ''; }
+  try { return preferences.getItem(key) || ''; } catch { return ''; }
 }
 
 function store(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ }
+  try { preferences.setItem(key, value); } catch { /* Storage is optional. */ }
 }
 
 function errorKey(reason, fallback = 'wiresock_cli_failed') {

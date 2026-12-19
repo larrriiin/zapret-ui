@@ -1,6 +1,7 @@
 import './styles.css';
+import { initPreferences } from './lib/preferences.js';
 import { initAutomations } from './features/automations.js';
-import { initTheme } from './features/theme.js';
+import { initTheme, syncThemeFromStorage } from './features/theme.js';
 import { mountComponents } from './components/index.js';
 import { $, invoke } from './lib/core.js';
 import { initI18n, toggleLanguage, setLanguage, onLangChange, syncTrayLocalization } from './lib/i18n.js';
@@ -46,7 +47,9 @@ initTheme();
 
 window.addEventListener('DOMContentLoaded', async () => {
   try {
+  await initPreferences();
   initI18n();
+  await syncThemeFromStorage();
   initAdminPrivileges();
   const elevationContext = await invoke('elevation_context');
   if (new URLSearchParams(location.search).get('setup') === '1') {
@@ -123,7 +126,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   $('restart-now')?.addEventListener('click', async () => {
     hideRestartModal();
     if (state.pendingRestart) {
-      await restartServiceIfRunning();
+      if (!await restartServiceIfRunning()) return;
       state.pendingRestart = false;
       updateRestartBanner();
     }
@@ -135,7 +138,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
   $('restart-banner-btn')?.addEventListener('click', async () => {
     if (state.pendingRestart) {
-      await restartServiceIfRunning();
+      if (!await restartServiceIfRunning()) return;
       state.pendingRestart = false;
       updateRestartBanner();
     }

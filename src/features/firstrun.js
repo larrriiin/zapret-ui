@@ -1,3 +1,4 @@
+import { flushPreferences, initPreferences } from '../lib/preferences.js';
 import { $, invoke, listen, getCurrentWindow } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
 import { coreUiRequirementError } from '../lib/core-update-errors.js';
@@ -7,7 +8,7 @@ import { pollStatus } from './status.js';
 import { pollFilters } from './filters.js';
 import { pollFakes } from './fakes.js';
 import { updateRestartBanner } from '../lib/restart.js';
-import { syncThemeFromStorage } from './theme.js';
+import { syncThemeFromStorage, flushThemePreferences } from './theme.js';
 import { markSetupCompleted, shouldShowFirstRun } from './setup-state.js';
 import { initSetupStepProgress } from './setup-step-progress.js';
 import { installTelegram, moduleError } from './telegram.js';
@@ -242,7 +243,7 @@ async function closeSetup(completed = false) {
   if (busy) return;
   if (completed) markSetupCompleted();
   if (isSetupWindow) {
-    try { await invoke('finish_setup_window'); }
+    try { await flushThemePreferences(); await flushPreferences(); await invoke('finish_setup_window'); }
     catch (error) { errorMessage(error); }
     return;
   }
@@ -262,7 +263,7 @@ export async function openSetup({ repeat = false, clearLists = false, restoreMai
         try {
           unlisten?.();
           state.setupActive = false;
-          syncThemeFromStorage();
+          await initPreferences(); await syncThemeFromStorage();
           if (repeat) {
             state.pendingRestart = false;
             state.pendingNavId = null;
@@ -293,9 +294,9 @@ export async function openSetup({ repeat = false, clearLists = false, restoreMai
   appearanceHome = document.createComment('appearance settings'); appearance.before(appearanceHome);
   $('setup-appearance').append(appearance); $('setup-dialog').showModal(); goTo(0, false);
   if (isSetupWindow) {
-    await listen('setup-close-requested', () => {
+    await listen('setup-close-requested', async () => {
       if (busy) return;
-      if (rerun) closeSetup(); else invoke('exit_app');
+      if (rerun) closeSetup(); else { await flushThemePreferences(); await flushPreferences(); await invoke('exit_app'); }
     });
     await invoke('setup_window_ready');
   }

@@ -313,6 +313,7 @@ function initSiteChecker() {
 
   if (!btn || !input || !resultsDiv) return;
 
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !btn.disabled) btn.click(); });
   btn.addEventListener('click', async () => {
     const domain = input.value.trim();
     if (!domain) return;
@@ -333,57 +334,19 @@ function initSiteChecker() {
     try {
       const res = await invoke('check_site', { domain });
       
-      // Run HTTP check in frontend
-      let httpStatus = 'blocked';
-      let httpMessage = t('site_checker_connection_failed');
       let youtubeVideoBlocked = false;
-
-      if (res.dns_status === 'ok' && res.dns_resolved_ips.length > 0) {
-        try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 6000);
-          await fetch(`https://${res.domain}`, {
-            mode: 'no-cors',
-            signal: controller.signal,
-            credentials: 'omit',
-            cache: 'no-store'
-          });
-          clearTimeout(timeoutId);
-          httpStatus = 'accessible';
-          httpMessage = t('site_checker_http_success');
-        } catch (err) {
-          if (err.name === 'AbortError') {
-            httpMessage = t('site_checker_connection_timeout');
-          } else {
-            httpMessage = t('site_checker_connection_failed');
-          }
-        }
-
-        // YouTube specific secondary check for googlevideo.com
-        const isYouTube = res.domain.includes('youtube') || res.domain === 'youtu.be';
-        if (isYouTube && httpStatus === 'accessible') {
-          try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 6000);
-            await fetch(`https://redirector.googlevideo.com`, {
-              mode: 'no-cors',
-              signal: controller.signal,
-              credentials: 'omit',
-              cache: 'no-store'
-            });
-            clearTimeout(timeoutId);
-          } catch (err) {
-            youtubeVideoBlocked = true;
-          }
-        }
-      } else {
-        httpStatus = 'error';
-        httpMessage = t('site_checker_dns_failed');
+      if (res.http_status === 'accessible' && /(^|\.)(youtube\.com|youtu\.be)$/i.test(res.domain)) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        try { await fetch('https://redirector.googlevideo.com', { mode: 'no-cors', signal: controller.signal, credentials: 'omit', cache: 'no-store' }); }
+        catch { youtubeVideoBlocked = true; }
+        finally { clearTimeout(timer); }
       }
+      res.http_message = res.http_status === 'http_error' ? t('site_checker_http_error', { code: res.http_code }) :
+        res.http_status === 'accessible' ? t('site_checker_http_code', { code: res.http_code }) :
+        res.dns_status !== 'ok' ? t('site_checker_dns_failed') :
+        res.http_message === 'timeout' ? t('site_checker_connection_timeout') : t('site_checker_connection_failed');
 
-      res.http_status = httpStatus;
-      res.http_message = httpMessage;
-      
       // Determine HTTP status icon and color
       let httpIcon = 'error';
       let httpColor = 'text-error-dim';
@@ -403,6 +366,9 @@ function initSiteChecker() {
           httpBorder = 'border-secondary/20';
           recText = t('site_checker_rec_accessible');
         }
+      } else if (res.http_status === 'http_error') {
+        httpIcon = 'warning'; httpColor = 'text-primary'; httpBorder = 'border-primary/20';
+        recText = t('site_checker_http_error_hint');
       } else {
         if (res.is_zapret_running) {
           recText = t('site_checker_rec_blocked_running');
@@ -446,7 +412,7 @@ function initSiteChecker() {
           <div class="glass-panel p-4 rounded-xl border ${pingBorder} flex items-start gap-3">
             <span class="material-symbols-outlined ${pingColor} text-xl mt-0.5">${pingIcon}</span>
             <div>
-              <h4 class="font-headline text-xs font-bold uppercase tracking-wider text-on-surface-variant">${t('site_checker_ping_title')}</h4>
+              <h4 class="font-headline text-xs font-bold uppercase tracking-wider text-on-surface-variant">${t('site_checker_ping_title', { port: res.port || 443 })}</h4>
               <p class="text-sm font-bold text-on-surface mt-1">${pingVal}</p>
             </div>
           </div>
@@ -473,11 +439,7 @@ function initSiteChecker() {
         </div>
       `;
     } catch (err) {
-      resultsDiv.innerHTML = `
-        <div class="bg-white/5 rounded-xl border border-error-dim/30 p-4 text-error-dim text-xs">
-          ${t('error')}: ${err}
-        </div>
-      `;
+      resultsDiv.textContent = `${t('error')}: ${t(String(err))}`;
     } finally {
       btn.disabled = false;
       input.disabled = false;

@@ -56,6 +56,8 @@ export function initAdminPrivileges() {
       const section = state.currentSectionId === 'zapret-settings'
         ? document.querySelector('[data-zapret-pane][aria-selected="true"]')?.dataset.zapretPane || 'ips'
         : state.currentSectionId || 'home';
+      await (await import('../lib/preferences.js')).flushPreferences();
+      await (await import('./theme.js')).flushThemePreferences();
       await rawInvoke('restart_as_admin', { context: {
         ...continuation,
         section: params.get('setup') === '1' ? 'setup' : section,

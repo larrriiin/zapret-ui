@@ -1,3 +1,4 @@
+import { preferences } from '../lib/preferences.js';
 // Personal annotations belong to the WebView profile, never the replaceable core.
 const NOTES_KEY = 'zapret.strategyNotes';
 export const MAX_STRATEGY_NOTE_LENGTH = 50;
@@ -22,7 +23,7 @@ function readNotes(storage) {
 }
 
 export function readStrategyNotes(storage) {
-  try { return readNotes(storage || globalThis.localStorage); }
+  try { return readNotes(storage || preferences); }
   catch { return Object.create(null); }
 }
 
@@ -34,7 +35,7 @@ export function saveStrategyNote(name, value, storage) {
   const key = noteKey(name);
   const note = String(value).replace(/\s+/g, ' ').trim();
   if (!key || note.length > MAX_STRATEGY_NOTE_LENGTH) throw new Error('Invalid strategy note');
-  const target = storage || globalThis.localStorage;
+  const target = storage || preferences;
   // Refuse to overwrite unreadable data; do not silently discard other notes.
   const notes = readNotes(target);
   if (note) notes[key] = note;

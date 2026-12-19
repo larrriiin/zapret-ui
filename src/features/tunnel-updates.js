@@ -1,3 +1,4 @@
+import { preferences } from '../lib/preferences.js';
 import { $ } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
 
@@ -23,7 +24,7 @@ const STATUS_LABELS = {
 const preferenceKey = client => `zapret.updateChecks.${client}`;
 
 function checksEnabled(client) {
-  try { return localStorage.getItem(preferenceKey(client)) !== 'false'; }
+  try { return preferences.getItem(preferenceKey(client)) !== 'false'; }
   catch { return true; }
 }
 
@@ -48,7 +49,7 @@ export function initTunnelUpdatePreferences() {
       button.setAttribute('aria-checked', button.dataset.enabled);
     };
     button.addEventListener('click', () => {
-      try { localStorage.setItem(preferenceKey(key), String(!checksEnabled(key))); }
+      try { preferences.setItem(preferenceKey(key), String(!checksEnabled(key))); }
       catch { /* Leave the switch at the saved value if storage is unavailable. */ }
       render();
     });

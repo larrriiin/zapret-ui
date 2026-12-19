@@ -17,6 +17,11 @@ let setupWireSockInstalled = false;
 const originalInvoke = window.__TAURI__.core.invoke;
 window.__TAURI__.core.invoke = async (command, args) => {
   window.elevationCalls.push({ command, args });
+  if (command === 'fit_initial_window_height') {
+    const content = document.getElementById('sections-host').getBoundingClientRect();
+    const home = document.getElementById('section-home').getBoundingClientRect();
+    window.fitMeasuredHeight = Math.ceil(content.top + home.height + 24);
+  }
   if (params.has('wiresock-onboarding')) {
     if (command === 'get_wiresock_installation') return { installed: setupWireSockInstalled, version: setupWireSockInstalled ? '3.8.2.1' : null };
     if (command === 'install_wiresock') { setupWireSockInstalled = true; return; }
@@ -38,6 +43,8 @@ window.__TAURI__.core.invoke = async (command, args) => {
   if (command === 'get_tunnel_installations' && params.has('wiresock-startup')) {
     return { warp: true, wiresock: true };
   }
+  if (command === 'get_wiresock_status' && (params.has('slow-warp') || params.has('removed-warp'))) return { installed: false, state: 'disconnected' };
+  if (command === 'get_tunnel_installations' && params.has('removed-warp')) return { warp: sessionStorage.getItem('mock.warpRemoved') !== 'true', wiresock: false };
   if (command === 'get_tunnel_installations' && params.has('slow-warp')) {
     return { warp: false, wiresock: false };
   }
@@ -51,7 +58,7 @@ window.__TAURI__.core.invoke = async (command, args) => {
   }
   if (command === 'get_warp_status' && params.has('removed-warp')) {
     return new Promise(resolve => {
-      window.finishWarpDetection = () => resolve({ installed: false, state: 'disconnected' });
+      window.finishWarpDetection = () => { sessionStorage.setItem('mock.warpRemoved', 'true'); resolve({ installed: false, state: 'disconnected' }); };
     });
   }
   if (command === 'get_warp_status' && params.has('slow-warp') && !window.warpRecovered) {

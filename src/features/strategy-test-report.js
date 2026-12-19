@@ -38,7 +38,7 @@ export function targetReport(target) {
 export function testReportDate(payload) {
   if (!payload?.timestamp) return '';
   const type = { standard: 'test_report_standard', dpi: 'test_report_dpi', combined: 'test_report_combined' }[payload.test_type];
-  return [new Date(payload.timestamp).toLocaleString(getCurrentLang()), ...(type ? [t(type)] : [])].join(' · ');
+  return [new Date(payload.timestamp).toLocaleString(getCurrentLang()), ...(type ? [t(type)] : []), ...(payload.core_version ? [`Core ${payload.core_version}`] : [])].join(' · ');
 }
 
 export function strategyReport(result) {
@@ -70,4 +70,21 @@ export function buildTestReport(payload) {
     }
   }
   return lines.join('\n');
+}
+
+export function buildTestCsv(payload) {
+  const quote = value => {
+    let text = String(value ?? '');
+    if (/^[=+@\-\t\r]/.test(text)) text = "'" + text;
+    return '"' + text.replaceAll('"', '""') + '"';
+  };
+  const rows = [['timestamp','core_version','strategy','site','endpoint','suite','status','protocol','value']];
+  for (const result of payload.results || []) {
+    if (!result.targets?.length) rows.push([payload.timestamp,payload.core_version,result.config,'','','',result.status,'','']);
+    for (const target of result.targets || []) {
+      const report = targetReport(target);
+      for (const check of report.checks.length ? report.checks : [{name:'',value:''}]) rows.push([payload.timestamp,payload.core_version,result.config,target.name,target.endpoint,target.suite,report.status,check.name,check.value]);
+    }
+  }
+  return '\uFEFF' + rows.map(row => row.map(quote).join(',')).join('\r\n');
 }

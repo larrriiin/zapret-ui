@@ -1,3 +1,4 @@
+import { flushPreferences, initPreferences } from '../lib/preferences.js';
 import { $, invoke } from '../lib/core.js';
 import { escapeHtml, cleanAndValidateDomain, validateIP, showConfirm, showAlert } from '../lib/dom.js';
 import { markRestartIfServiceRunning } from '../lib/restart.js';
@@ -336,6 +337,7 @@ export function initUserLists() {
   for (const exportBtn of [$('backup-export-btn'), $('ip-backup-export-btn')].filter(Boolean)) {
     exportBtn.onclick = async () => {
       try {
+        if (typeof window.matchMedia === 'function') await (await import('./theme.js')).flushThemePreferences(); await flushPreferences();
         const exported = await invoke('export_backup_file');
         if (exported) {
           const origHTML = exportBtn.innerHTML;
@@ -360,6 +362,7 @@ export function initUserLists() {
       const confirmed = await showConfirm(t('confirm_backup_restore'));
       if (!confirmed) return;
       try {
+        if (typeof window.matchMedia === 'function') await (await import('./theme.js')).flushThemePreferences(); await flushPreferences();
         const imported = await invoke('import_backup_file');
         if (imported) {
           // Invalidate reads started before the restore; they may contain old data.
@@ -370,6 +373,10 @@ export function initUserLists() {
             'ipset-exclude-user.txt': imported.ips,
           }, { resetSearch: true });
           await markRestartIfServiceRunning();
+          if (imported.extended) {
+            await initPreferences(); await (await import('./theme.js')).syncThemeFromStorage();
+            await showAlert(t('backup_extended_restored'));
+          }
           const origHTML = importBtn.innerHTML;
           importBtn.innerHTML = `
             <span class="material-symbols-outlined text-sm">check</span>

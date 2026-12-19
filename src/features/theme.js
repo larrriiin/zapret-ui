@@ -45,6 +45,11 @@ let systemColors = null, systemWarning = false, systemPending = false, systemTim
 let appliedTokens = [];
 let editorId = null, deleteId = null;
 let initialized = false;
+let pendingSave = Promise.resolve();
+let revision = 0;
+let queuedSnapshot = null;
+let saving = false;
+let colorSaveTimer = null;
 
 function read(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -53,16 +58,22 @@ function write(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
 function selectedTheme() { return customThemes.find(theme => preference === `custom:${theme.id}`); }
 function validPreference(value) { return THEMES.includes(value) || customThemes.some(theme => value === `custom:${theme.id}`); }
 function selectedAccent(theme) { return accents[theme] || Object.keys(PALETTES[theme])[0]; }
-function loadPreferences() {
-  const saved = read(ACCENT_KEY, {});
-  const secondary = read(SECONDARY_KEY, {});
+function cachedPreferences() {
+  let value;
+  try { value = localStorage.getItem(STORAGE_KEY); } catch { /* Optional cache. */ }
+  return { preference: value, accents: read(ACCENT_KEY, {}), secondaryAccents: read(SECONDARY_KEY, {}), customThemes: read(CUSTOM_KEY, []) };
+}
+
+function loadPreferences(data = cachedPreferences()) {
+  const saved = data.accents;
+  const secondary = data.secondaryAccents;
   accents = {}; secondaryAccents = {};
   for (const theme of Object.keys(PALETTES)) {
     const name = saved?.[theme] === 'amber' ? 'rose' : saved?.[theme];
     if (Object.hasOwn(PALETTES[theme], name)) accents[theme] = name;
     if (isHex(secondary?.[theme])) secondaryAccents[theme] = secondary[theme];
   }
-  const stored = read(CUSTOM_KEY, []);
+  const stored = data.customThemes;
   const seen = new Set();
   customThemes = (Array.isArray(stored) ? stored : []).flatMap(theme => {
     try {
@@ -74,16 +85,53 @@ function loadPreferences() {
   });
   const cachedWindows = windowsColors(read(WINDOWS_KEY, null));
   if (cachedWindows) systemColors = cachedWindows;
+  preference = validPreference(data.preference) ? data.preference : 'zapret';
+}
+
+function cachePreferences() {
   try {
-    const value = localStorage.getItem(STORAGE_KEY);
-    preference = validPreference(value) ? value : 'zapret';
-  } catch { /* Keep in-memory preference. */ }
+    localStorage.setItem(STORAGE_KEY, preference);
+    write(ACCENT_KEY, accents);
+    write(SECONDARY_KEY, secondaryAccents);
+    write(CUSTOM_KEY, customThemes);
+  } catch { /* Native storage is authoritative; WebView cache is optional. */ }
+}
+
+function savePreferences() {
+  if (colorSaveTimer !== null) { clearTimeout(colorSaveTimer); colorSaveTimer = null; }
+  revision++;
+  cachePreferences();
+  if (!window.__TAURI__) return pendingSave;
+  // Capture a complete snapshot and serialize writes so a rapid change cannot
+  // be overwritten by an older IPC request completing later.
+  queuedSnapshot = structuredClone({ version: 1, preference, accents, secondaryAccents, customThemes });
+  if (!saving) {
+    saving = true;
+    pendingSave = (async () => {
+      while (queuedSnapshot) {
+        const preferences = queuedSnapshot; queuedSnapshot = null;
+        try { await invoke('save_appearance_preferences', { preferences }); }
+        catch (error) { console.error('Could not save appearance preferences:', error); status('theme_save_failed', true); }
+      }
+      saving = false;
+    })();
+  }
+  return pendingSave;
+}
+export async function flushThemePreferences() {
+  if (colorSaveTimer !== null) savePreferences();
+  while (saving) await pendingSave;
+}
+function scheduleColorSave() {
+  revision++;
+  if (colorSaveTimer !== null) clearTimeout(colorSaveTimer);
+  colorSaveTimer = setTimeout(savePreferences, 200);
 }
 
 function setPreference(value) {
   if (!validPreference(value)) return;
   preference = value;
-  try { localStorage.setItem(STORAGE_KEY, value); } catch { status('theme_save_failed', true); }
+  savePreferences();
   applyTheme();
   scheduleSystem();
 }
@@ -115,7 +163,7 @@ function renderAccents(theme) {
       radio.addEventListener('change', () => {
         if (!radio.checked) return;
         accents[theme] = name;
-        try { write(ACCENT_KEY, accents); } catch { status('theme_save_failed', true); }
+        savePreferences();
         applyTheme();
       });
     }
@@ -271,10 +319,6 @@ function renderCustomList(force = false) {
   }
 }
 
-function storeThemes(next) {
-  try { write(CUSTOM_KEY, next); customThemes = next; return true; }
-  catch { status('theme_save_failed', true); return false; }
-}
 function uniqueName(name) {
   const used = new Set(customThemes.map(theme => theme.name.toLocaleLowerCase()));
   if (!used.has(name.toLocaleLowerCase())) return name;
@@ -297,7 +341,8 @@ async function importTheme() {
     if (content == null) return;
     const valid = parseThemeFile(content);
     const theme = { id: newId(), ...valid, name: uniqueName(valid.name) };
-    if (storeThemes([...customThemes, theme])) { setPreference(`custom:${theme.id}`); status('theme_imported'); }
+    customThemes = [...customThemes, theme];
+    setPreference(`custom:${theme.id}`); status('theme_imported');
   } catch (error) { status(String(error?.message || error) === 'theme_file_invalid' ? 'theme_file_invalid' : 'theme_file_error', true); }
 }
 
@@ -359,7 +404,7 @@ function saveEditor() {
     if (customThemes.some(theme => theme.id !== editorId && theme.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error('theme_name_duplicate');
     const theme = { id: editorId || newId(), ...validateTheme({ name, colors: editorColors() }) };
     const next = editorId ? customThemes.map(item => item.id === editorId ? theme : item) : [...customThemes, theme];
-    if (!storeThemes(next)) throw new Error('theme_save_failed');
+    customThemes = next;
     $('theme-editor').close();
     setPreference(`custom:${theme.id}`);
     status('theme_saved');
@@ -374,20 +419,22 @@ function initEditor() {
   $('theme-editor-save').addEventListener('click', saveEditor);
   $('theme-delete-cancel').addEventListener('click', () => $('theme-delete-dialog').close());
   $('theme-delete-confirm').addEventListener('click', () => {
-    if (!storeThemes(customThemes.filter(theme => theme.id !== deleteId))) return;
+    customThemes = customThemes.filter(theme => theme.id !== deleteId);
     $('theme-delete-dialog').close();
-    if (preference === `custom:${deleteId}`) setPreference('zapret'); else applyTheme();
+    if (preference === `custom:${deleteId}`) setPreference('zapret');
+    else { savePreferences(); applyTheme(); }
     $('theme-create').focus();
   });
   $('theme-secondary-color').addEventListener('input', event => {
     if (!Object.hasOwn(PALETTES, preference)) return;
     secondaryAccents[preference] = event.target.value;
-    try { write(SECONDARY_KEY, secondaryAccents); } catch { status('theme_save_failed', true); }
+    scheduleColorSave();
     applyTheme();
   });
+  $('theme-secondary-color').addEventListener('change', () => { if (colorSaveTimer !== null) savePreferences(); });
   $('theme-secondary-reset').addEventListener('click', () => {
     delete secondaryAccents[preference];
-    try { write(SECONDARY_KEY, secondaryAccents); } catch { status('theme_save_failed', true); }
+    savePreferences();
     applyTheme();
   });
 }
@@ -402,7 +449,7 @@ systemScheme.addEventListener('change', () => {
 window.addEventListener('focus', refreshSystem);
 document.addEventListener('visibilitychange', refreshSystem);
 window.addEventListener('storage', event => {
-  if ([STORAGE_KEY, ACCENT_KEY, SECONDARY_KEY, CUSTOM_KEY, WINDOWS_KEY].includes(event.key)) syncThemeFromStorage();
+  if (!window.__TAURI__ && [STORAGE_KEY, ACCENT_KEY, SECONDARY_KEY, CUSTOM_KEY, WINDOWS_KEY].includes(event.key)) syncThemeFromStorage();
 });
 
 export function initTheme() {
@@ -419,8 +466,27 @@ export function initTheme() {
   });
 }
 
-export function syncThemeFromStorage() {
-  loadPreferences();
+export async function syncThemeFromStorage({ migrateLegacy = true } = {}) {
+  if (window.__TAURI__) {
+    const started = revision;
+    await flushThemePreferences();
+    try {
+      const saved = await invoke('load_appearance_preferences');
+      if (started !== revision) return;
+      if (saved?.version === 1) {
+        loadPreferences(saved);
+        if (migrateLegacy) cachePreferences();
+      } else if (saved === null) {
+        // First run after upgrading: migrate existing preferences, if any.
+        const cached = cachedPreferences();
+        loadPreferences(cached);
+        if (migrateLegacy && (cached.preference || customThemes.length || Object.keys(accents).length || Object.keys(secondaryAccents).length)) await savePreferences();
+      }
+    } catch (error) {
+      console.error('Could not load appearance preferences:', error);
+      status('theme_load_failed', true);
+    }
+  } else loadPreferences();
   applyTheme();
   scheduleSystem();
 }

@@ -7,6 +7,7 @@ import { transitionTabContent } from '../lib/tab-transition.js';
 const ALL_SECTIONS = ['section-automations', 'section-home', 'section-zapret-settings', 'section-traffic', 'section-settings', 'section-telegram', 'section-warp-settings'];
 const ZAPRET_PANES = ['sites', 'ips', 'diagnostics'];
 let selectedZapretPane = null;
+let sectionTransition = null;
 
 function normalizeSectionId(sectionId) {
   return ZAPRET_PANES.includes(sectionId) ? 'zapret-settings' : sectionId;
@@ -16,7 +17,7 @@ export function showSection(sectionId) {
   const requestedPane = ZAPRET_PANES.includes(sectionId) ? sectionId : null;
   sectionId = normalizeSectionId(sectionId);
   if (state.pendingRestart && !state.restartGuardDismissed && sectionId !== state.currentSectionId) {
-    state.pendingNavId = sectionId;
+    state.pendingNavId = requestedPane || sectionId;
     showRestartModal();
     return;
   }
@@ -25,6 +26,10 @@ export function showSection(sectionId) {
     return;
   }
 
+  if (sectionTransition !== null) {
+    clearTimeout(sectionTransition); sectionTransition = null;
+    ALL_SECTIONS.forEach(id => { const el = $(id); el?.classList.remove('section-exit'); el?.classList.add('hidden'); });
+  }
   // Update nav immediately (feels responsive)
   document.querySelectorAll('aside a').forEach((a) => {
     a.classList.remove('nav-active');
@@ -49,10 +54,11 @@ export function showSection(sectionId) {
     loadUserLists();
   }
 
-  if (prevSection && !prevSection.classList.contains('hidden')) {
+  if (prevSection && !prevSection.classList.contains('hidden') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     // Fade out current, then swap
     prevSection.classList.add('section-exit');
-    setTimeout(() => {
+    sectionTransition = setTimeout(() => {
+      sectionTransition = null;
       prevSection.classList.add('hidden');
       prevSection.classList.remove('section-exit');
       if (nextSection) showWithAnim(nextSection);
@@ -100,6 +106,7 @@ function nestZapretSettingsPanes() {
 function showWithAnim(el) {
   el.classList.remove('hidden');
   el.classList.remove('section-enter');
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   void el.offsetWidth; // force reflow so animation restarts cleanly
   el.classList.add('section-enter');
   el.addEventListener('animationend', () => {
