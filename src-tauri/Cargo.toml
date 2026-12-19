@@ -1,6 +1,6 @@
 [package]
 name = "zapret-ui"
-version = "26.12.2"
+version = "26.12.3"
 description = "A Windows desktop interface for installing, configuring, and running Zapret"
 authors = ["larrriiin"]
 edition = "2021"
@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
-serde_json = "1.0.156"
+serde_json = "1.0.157"
 
 [dependencies]
 tauri = { version = "2.12.7", features = ["tray-icon", "image-png"] }
@@ -29,26 +29,26 @@ tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-autostart = "2.7.0"
 reqwest = { version = "0.13.5", features = ["json", "socks", "stream"] }
 futures-util = "0.3.34"
-aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 ipnet = "2.12.3"
 rand = "0.10.4"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.156"
+serde_json = "1.0.157"
 semver = "1"
 sha2 = "0.11.3"
 base64 = "0.23.1"
 minisign-verify = "0.3.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate", "deflate-flate2", "bzip2"] }
 rfd = "0.18.0"
-tokio = { version = "1.54.1", features = ["net", "time", "io-util", "rt-multi-thread", "sync"] }
-socket2 = "0.6.5"
+tokio = { version = "1.54.2", features = ["net", "time", "io-util", "rt-multi-thread", "sync"] }
+socket2 = "0.6.7"
 tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["formatting"] }
 zeroize = { version = "1.9.2", features = ["serde"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["UI_ViewManagement"] }
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
@@ -68,7 +68,7 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.54.2", features = ["macros", "rt"] }
 
 [[bin]]
 name = "zapret-ui"
