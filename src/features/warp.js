@@ -162,14 +162,12 @@ function render() {
     sitesLoaded = true;
   }
   const sitesEnabled = rulesVerified && Boolean(sites?.runtime_active);
-  $('warp-home-rules').hidden = false;
   siteInput.disabled = !s || busy;
   $('warp-sites-add').disabled = !s || busy || checking;
   $('warp-sites-toggle').disabled = locked || (!sitesEnabled && !siteInput.value.trim());
   $('warp-sites-toggle').textContent = t(sitesEnabled ? 'warp_sites_disable' : 'warp_sites_enable');
   $('warp-sites-toggle').dataset.enabled = String(sitesEnabled);
   $('warp-sites-toggle').setAttribute('aria-pressed', String(sitesEnabled));
-  renderRuleToggle('warp-home-sites-toggle', sitesEnabled, $('warp-sites-toggle').disabled);
   const domains = siteDomains();
   $('warp-sites-empty').hidden = domains.length > 0;
   renderRuleList($('warp-sites-list'), domains, {
@@ -184,7 +182,6 @@ function render() {
   $('warp-apps-toggle').textContent = t(appsEnabled ? 'warp_apps_disable' : 'warp_apps_enable');
   $('warp-apps-toggle').dataset.enabled = String(appsEnabled);
   $('warp-apps-toggle').setAttribute('aria-pressed', String(appsEnabled));
-  renderRuleToggle('warp-home-apps-toggle', appsEnabled, $('warp-apps-toggle').disabled);
   renderRuleList($('warp-apps-list'), apps.paths, {
     kind: 'apps', disabled: locked, details: path => openWarpInfo('path', path),
     remove: path => act('save_warp_applications', { paths: apps.paths.filter(item => item !== path) }),
@@ -411,12 +408,12 @@ export function initWarp() {
   zapretHeader = document.createElement('header');
   zapretHeader.className = 'provider-heading';
   zapretHeader.hidden = true;
-  zapretHeader.innerHTML = '<span class="material-symbols-outlined zapret-provider-icon" aria-hidden="true">tune</span><div><h3 class="provider-title-row"><span>ZAPRET</span></h3><p data-i18n="warp_zapret_subtitle"></p></div>';
+  zapretHeader.innerHTML = '<span class="material-symbols-outlined zapret-provider-icon" aria-hidden="true">tune</span><div><h3 class="provider-title-row"><span>ZAPRET</span></h3></div>';
   zapret.prepend(zapretHeader);
   const fragment = document.createElement('template');
   fragment.innerHTML = markup;
   hero.append(fragment.content);
-  const dialogs = ['warp-status-dialog', 'wiresock-setup-dialog', 'wiresock-status-dialog', 'wiresock-split-dialog', 'wiresock-add-profile-dialog'].map($);
+  const dialogs = ['warp-status-dialog', 'wiresock-setup-dialog', 'wiresock-status-dialog', 'wiresock-split-dialog', 'wiresock-add-profile-dialog', 'wiresock-connection-settings'].map($);
   document.body.append(...dialogs);
   heading = hero.querySelector('.connection-heading');
   hero.prepend(heading);
@@ -440,7 +437,6 @@ export function initWarp() {
   });
   const toggleApplications = () => toggleRule('apps');
   $('warp-apps-toggle').addEventListener('click', toggleApplications);
-  $('warp-home-apps-toggle').addEventListener('click', toggleApplications);
   $('warp-apps-add').addEventListener('click', async () => {
     if (busy || checking) return;
     busy = true; operationError = null; render();
@@ -459,7 +455,6 @@ export function initWarp() {
   $('warp-sites-domains').addEventListener('input', () => { sitesDirty = true; });
   const toggleSites = () => toggleRule('sites');
   $('warp-sites-toggle').addEventListener('click', toggleSites);
-  $('warp-home-sites-toggle').addEventListener('click', toggleSites);
   $('warp-status-close').addEventListener('click', () => $('warp-status-dialog').close());
   const removeDialog = $('warp-remove-dialog');
   if (removeDialog) document.body.append(removeDialog);

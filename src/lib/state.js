@@ -12,4 +12,5 @@ export const state = {
   pendingNavId: null,
   cachedTestResults: null,
   restartInProgress: false,
+  connectionInProgress: false,
 };

@@ -1,6 +1,5 @@
 <header class="connection-heading" hidden>
   <h2 data-i18n="warp_connection_title"></h2>
-  <p data-i18n="warp_connection_desc"></p>
 </header>
 <article id="warp-card" class="connection-card" hidden aria-labelledby="warp-title">
   <div id="warp-card-controls" class="contents">
@@ -9,23 +8,17 @@
       <span id="wiresock-logo" class="material-symbols-outlined text-secondary" aria-hidden="true" hidden>shield</span>
       <div>
         <h3 id="warp-title" class="provider-title-row">
-          <span id="warp-provider-name">Cloudflare</span>
+          <span id="warp-provider-name">WARP</span>
           <button id="warp-info-btn" type="button" class="ui-icon-button" data-i18n="warp_info" data-i18n-attr="aria-label"><span class="material-symbols-outlined" aria-hidden="true">info</span></button>
           <button id="wiresock-info-btn" type="button" class="ui-icon-button" data-i18n="warp_info" data-i18n-attr="aria-label" hidden><span class="material-symbols-outlined" aria-hidden="true">info</span></button>
         </h3>
-        <p id="warp-provider-subtitle" data-i18n="warp_subtitle"></p>
       </div>
       <span id="warp-state" class="provider-badge" role="status" aria-live="polite"></span>
     </header>
-    <div id="aux-provider-switch" class="ui-tab-group mb-5" role="group" data-i18n="wiresock_provider" data-i18n-attr="aria-label" hidden>
+    <div id="aux-provider-switch" class="ui-tab-group tunnel-provider-tabs" role="group" data-i18n="wiresock_provider" data-i18n-attr="aria-label" hidden>
       <button id="aux-provider-warp" type="button" class="ui-tab" aria-pressed="true">Cloudflare</button>
       <button id="aux-provider-wiresock" type="button" class="ui-tab" aria-pressed="false">WireSock</button>
     </div>
-    <div class="flex items-center justify-between gap-3 mb-3">
-      <label for="tunnel-start" class="text-sm font-medium" data-i18n="tunnel_start"></label>
-      <button id="tunnel-start" type="button" class="ui-switch ui-switch-sm" role="switch" aria-checked="false" aria-describedby="tunnel-start-note" disabled></button>
-    </div>
-    <p id="tunnel-start-note" class="warp-connection-copy mb-3" hidden></p>
     <p id="tunnel-start-error" class="warp-error" role="alert" hidden></p>
     <div id="warp-native-panel" class="contents">
     <label id="warp-mode-title" class="provider-label" for="warp-mode-trigger" data-i18n="warp_mode"></label>
@@ -34,26 +27,14 @@
       <select id="warp-mode" hidden tabindex="-1" aria-hidden="true"></select>
       <div id="warp-mode-options" class="ui-select-popup" hidden><div class="px-3 py-2 border-b border-outline-variant/10 flex items-center gap-2"><span class="material-symbols-outlined text-primary/60 text-base" aria-hidden="true">search</span><input id="warp-mode-search" type="text" autocomplete="off" spellcheck="false" class="flex-1 min-w-0 bg-transparent text-sm text-on-surface placeholder-on-surface-variant/50 outline-none border-none ring-0 focus:outline-none focus:ring-0" data-i18n="warp_search_modes" data-i18n-attr="placeholder"></div><div id="warp-mode-options-list" class="max-h-64 overflow-y-auto py-1" role="listbox" aria-labelledby="warp-mode-title"></div></div>
     </div>
-    <div id="warp-home-rules" class="warp-home-rules" hidden>
-      <div class="warp-home-rule">
-        <span class="material-symbols-outlined" aria-hidden="true">language</span>
-        <span class="warp-home-rule-copy"><strong data-i18n="warp_home_sites">Sites</strong></span>
-        <button id="warp-home-sites-toggle" type="button" class="ui-switch ui-switch-sm" aria-pressed="false" data-i18n="warp_home_sites" data-i18n-attr="aria-label"></button>
-      </div>
-      <div class="warp-home-rule">
-        <span class="material-symbols-outlined" aria-hidden="true">apps</span>
-        <span class="warp-home-rule-copy"><strong data-i18n="warp_home_apps">Applications</strong></span>
-        <button id="warp-home-apps-toggle" type="button" class="ui-switch ui-switch-sm" aria-pressed="false" data-i18n="warp_home_apps" data-i18n-attr="aria-label"></button>
-      </div>
-    </div>
     <p id="warp-error" class="warp-error" role="status" hidden></p>
     <div class="connection-actions">
       <button id="warp-connect" type="button" class="ui-button ui-button-connect connect-glow">
         <span id="warp-connect-label"></span><span class="material-symbols-outlined" aria-hidden="true">power_settings_new</span>
       </button>
       <div class="warp-secondary-actions">
-        <button id="warp-refresh" type="button" class="ui-button ui-button-status"><span data-i18n="check_status"></span><span class="material-symbols-outlined" aria-hidden="true">query_stats</span></button>
-        <button id="warp-open-settings" type="button" class="ui-button ui-button-status"><span data-i18n="warp_tunnel_settings"></span><span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
+        <button id="warp-refresh" type="button" class="ui-button ui-button-status ui-button-status-check"><span data-i18n="check_status"></span><span class="material-symbols-outlined" aria-hidden="true">query_stats</span></button>
+        <button id="warp-open-settings" type="button" class="ui-button ui-button-status"><span data-i18n="settings"></span><span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
       </div>
     </div>
     </div>
@@ -71,20 +52,37 @@
           </div>
         </div>
         <button id="wiresock-add-profile" type="button" class="ui-icon-button justify-self-center" aria-haspopup="dialog" aria-controls="wiresock-add-profile-dialog" data-i18n="wiresock_add_profile" data-i18n-attr="aria-label"><span class="material-symbols-outlined" aria-hidden="true">add</span></button>
-        <button id="wiresock-split-open" type="button" class="ui-button ui-button-status min-w-0" data-i18n="wiresock_split_title"></button>
-        <button id="wiresock-split-toggle" type="button" role="switch" class="ui-switch" aria-labelledby="wiresock-split-open" aria-checked="false" disabled></button>
       </div>
       <p id="wiresock-error" class="warp-error" role="alert" hidden></p>
       <div class="connection-actions">
         <button id="wiresock-connect" type="button" class="ui-button ui-button-connect connect-glow">
           <span id="wiresock-connect-label"></span><span class="material-symbols-outlined" aria-hidden="true">power_settings_new</span>
         </button>
-        <button id="wiresock-refresh" type="button" class="ui-button ui-button-status"><span data-i18n="check_status"></span><span class="material-symbols-outlined" aria-hidden="true">query_stats</span></button>
+        <div class="warp-secondary-actions">
+        <button id="wiresock-refresh" type="button" class="ui-button ui-button-status ui-button-status-check"><span data-i18n="check_status"></span><span class="material-symbols-outlined" aria-hidden="true">query_stats</span></button>
+          <button id="wiresock-open-settings" type="button" class="ui-button ui-button-status" aria-haspopup="dialog" aria-controls="wiresock-connection-settings"><span data-i18n="settings"></span><span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
+        </div>
       </div>
     </div>
   </div>
   <div id="warp-card-initializing" class="warp-card-initializing" role="status" hidden data-i18n="warp_initializing"></div>
 </article>
+<dialog id="wiresock-connection-settings" class="ui-dialog" aria-labelledby="wiresock-connection-settings-title">
+  <h2 id="wiresock-connection-settings-title" class="font-headline text-lg font-bold" data-i18n="wiresock_connection_settings"></h2>
+  <div class="warp-preference mt-3">
+    <span id="wiresock-tunnel-start-label" data-i18n="tunnel_start"></span>
+    <button id="wiresock-tunnel-start" type="button" class="ui-switch" role="switch" aria-checked="false" aria-labelledby="wiresock-tunnel-start-label" aria-describedby="wiresock-tunnel-start-note" disabled></button>
+  </div>
+  <p id="wiresock-tunnel-start-note" class="warp-connection-copy" hidden></p>
+  <p id="wiresock-tunnel-preference-error" class="warp-error" role="alert" hidden></p>
+  <div class="warp-preference">
+    <span id="wiresock-split-toggle-label" data-i18n="wiresock_split_title"></span>
+    <button id="wiresock-split-toggle" type="button" role="switch" class="ui-switch" aria-labelledby="wiresock-split-toggle-label" aria-checked="false" disabled></button>
+  </div>
+  <button id="wiresock-split-open" type="button" class="ui-button w-full" data-i18n="wiresock_edit_rules"></button>
+  <p id="wiresock-settings-error" class="warp-error mt-3" role="alert" hidden></p>
+  <form method="dialog" class="mt-5 flex justify-end"><button id="wiresock-connection-settings-close" class="ui-button" data-i18n="close"></button></form>
+</dialog>
 <dialog id="wiresock-add-profile-dialog" class="ui-dialog" aria-labelledby="wiresock-add-profile-title">
   <h2 id="wiresock-add-profile-title" class="font-headline text-lg font-bold" data-i18n="wiresock_add_profile"></h2>
   <div class="mt-5 flex flex-wrap gap-2">

@@ -33,6 +33,7 @@
     }
   },
   "bundle": {
+    "publisher": "larrriiin",
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": "all",

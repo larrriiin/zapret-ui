@@ -46,6 +46,8 @@ Shared rules live in Tailwind's `components` layer so layout and state utilities
 
 Connection actions use `ui-button-connect` / `ui-button-status` in addition to the base button. They retain their prominent size and runtime state. The window titlebar, navigation rail, theme previews, charts, diagnostics reports, and onboarding window composition have distinct roles; share primitives inside them without forcing their layouts to match.
 
+For the Cloudflare and WireSock status-check buttons, also use `ui-button-status-check` with a direct `query_stats` Material Symbol. Its 18px icon and hover motion stay identical when the provider changes.
+
 Do not override shared height, radius, font or padding just because a control lives in WARP or Telegram. Add a named reusable variant if an actual density or semantic difference is necessary. Preserve IDs and behavior hooks when replacing visual classes.
 
 The update window in `src/features/updates.js` is the row reference. Place the component name and versions on the left and the status and action on the right. A module with update checks turned off shows its installed version and the disabled status.
@@ -106,7 +108,7 @@ The WARP settings and WireSock profile editor share `renderRuleList` in `src/fea
 
 The plus icon beside the WireSock profile selector opens a `ui-dialog` with creation and import actions. The split-tunneling dialog uses a `ui-switch` to edit the global rules for connections started from ZAPRET UI. Saving the switch applies to the next connection.
 
-The WireSock split-tunneling switch on Home controls whether connections started from ZAPRET UI use split rules. Changing the switch or selecting another profile reconnects an active WireSock tunnel. If disconnected, the app applies the choice at the next connection. Keep the rule editor accessible while the switch is off so saved rules can be reviewed and edited.
+Home connection cards keep only the provider switch, mode/profile, status and connection actions. Cloudflare startup and rule switches are in Cloudflare WARP settings; WireSock startup and split-tunneling switches are in the native connection settings dialog, opened by the same Settings action. The WireSock split-tunneling switch controls whether connections started from ZAPRET UI use split rules. Changing the switch or selecting another profile reconnects an active WireSock tunnel. If disconnected, the app applies the choice at the next connection. Keep the rule editor accessible while the switch is off so saved rules can be reviewed and edited.
 
 At startup, center the main window within the work area of the monitor under the pointer. Measure Home after detecting the installed tunnel clients and loading local fonts. Fit the measured height with 24px of extra space, applying the monitor's DPI and the configured minimum size where it fits. Keep the same size as the user navigates. Overflow stays in the central scroll area.
 

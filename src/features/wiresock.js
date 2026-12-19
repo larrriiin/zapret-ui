@@ -173,13 +173,16 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
   const addDialog = $('wiresock-add-profile-dialog');
   const splitButton = $('wiresock-split-open');
   const splitToggle = $('wiresock-split-toggle');
-  const openSplitEditor = initSplitEditor(splitButton, selectSavedProfile, ruleOptions);
+  const openSplitEditor = initSplitEditor($('wiresock-open-settings'), selectSavedProfile, ruleOptions);
   let preferred = stored(PROVIDER_KEY);
   let lastConnected = stored(LAST_PROFILE_KEY);
   let current = 'warp';
   let preferences = { startup: null, profile: null };
   let savingPreferences = false, preferencesReady = false, preferenceError = '', startupError = '';
-  const startup = $('tunnel-start');
+  const settingsDialog = $('wiresock-connection-settings');
+  const settingsButton = $('wiresock-open-settings');
+  const startupControls = { warp: $('warp-tunnel-start'), wiresock: $('wiresock-tunnel-start') };
+  settingsButton.addEventListener('click', () => settingsDialog.showModal());
   const clientName = client => client === 'wiresock' ? 'WireSock' : 'Cloudflare WARP';
 
   async function savePreferences(changes) {
@@ -199,10 +202,12 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     }
   }
 
-  startup.addEventListener('click', () => {
-    const client = preferences.startup === current ? null : current;
-    void savePreferences({ startup: client, profile: client === 'wiresock' ? selected : null });
-  });
+  for (const [provider, startup] of Object.entries(startupControls)) {
+    startup.addEventListener('click', () => {
+      const client = preferences.startup === provider ? null : provider;
+      void savePreferences({ startup: client, profile: client === 'wiresock' ? selected : null });
+    });
+  }
   if (window.__TAURI__?.event?.listen) {
     void listen('tunnel-startup-error', event => { startupError = event.payload; renderHome(); });
   }
@@ -274,12 +279,11 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     current = wireInstalled && (!warpInstalled || preferred === 'wiresock') ? 'wiresock' : 'warp';
     const active = current === 'wiresock';
     $('aux-provider-switch').hidden = !(warpInstalled && wireInstalled);
-    $('warp-provider-name').textContent = active ? 'WireSock' : 'Cloudflare';
+    $('warp-provider-name').textContent = warpInstalled && wireInstalled ? 'WARP' : active ? 'WireSock' : 'Cloudflare';
     $('warp-info-btn').hidden = active;
     $('wiresock-info-btn').hidden = !active;
     $('aux-provider-warp').setAttribute('aria-pressed', String(!active));
     $('aux-provider-wiresock').setAttribute('aria-pressed', String(active));
-    $('warp-provider-subtitle').textContent = t(active ? 'wiresock_subtitle' : 'warp_subtitle');
     $('warp-provider-cloud').hidden = active;
     $('wiresock-logo').hidden = !active;
     $('warp-native-panel').hidden = active;
@@ -287,19 +291,20 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     const pending = savingPreferences || (!preferencesReady && !preferenceError);
     $('aux-provider-warp').disabled = pending || Boolean(busy);
     $('aux-provider-wiresock').disabled = pending || warpBusy;
-    const enabled = preferences.startup === current;
-    startup.disabled = !preferencesReady || pending || Boolean(busy || warpBusy) || (active && !enabled && !selectedProfile());
-    startup.dataset.enabled = String(enabled);
-    startup.setAttribute('aria-checked', String(enabled));
     const client = clientName(preferences.startup);
-    renderMessage('tunnel-start-note', preferences.startup && !enabled ? 'tunnel_start_other' : '', { client });
-    if (preferenceError || !preferences.startup) {
-      renderMessage('tunnel-start-error', preferenceError || startupError);
-    } else {
-      renderMessage('tunnel-start-error', startupError ? 'tunnel_start_failed' : '', {
-        client, reason: t(errorKey(startupError, preferences.startup === 'wiresock' ? 'wiresock_connect_failed' : 'warp_cli_error')),
-      });
+    for (const [provider, startup] of Object.entries(startupControls)) {
+      const enabled = preferences.startup === provider;
+      const installed = provider === 'warp' ? warpInstalled : wireInstalled;
+      startup.disabled = !installed || !preferencesReady || pending || Boolean(busy || warpBusy) ||
+        (provider === 'wiresock' && !enabled && !selectedProfile());
+      startup.dataset.enabled = String(enabled);
+      startup.setAttribute('aria-checked', String(enabled));
+      renderMessage(`${provider}-tunnel-start-note`, preferences.startup && !enabled ? 'tunnel_start_other' : '', { client });
+      renderMessage(`${provider}-tunnel-preference-error`, preferenceError);
     }
+    renderMessage('tunnel-start-error', preferenceError || (startupError ? (preferences.startup ? 'tunnel_start_failed' : startupError) : ''), {
+      client, reason: t(errorKey(startupError, preferences.startup === 'wiresock' ? 'wiresock_connect_failed' : 'warp_cli_error')),
+    });
     renderStatusReport();
     if (!active) {
       dropdown.close();
@@ -329,12 +334,14 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     }
     profileSelect.value = selected;
     addProfile.disabled = locked;
+    settingsButton.disabled = locked;
     splitButton.disabled = locked;
     splitToggle.disabled = locked || splitTunneling === null;
     splitToggle.dataset.enabled = String(splitTunneling === true);
     splitToggle.setAttribute('aria-checked', String(splitTunneling === true));
     $('wiresock-refresh').disabled = locked;
     renderMessage('wiresock-error', error || status.error || profileError);
+    renderMessage('wiresock-settings-error', error || status.error || profileError);
   }
 
   async function loadStatus() {
@@ -549,6 +556,7 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     openProfile(addProfile, file => { void selectSavedProfile(file.replace(/\.conf$/i, '')); });
   });
   splitButton.addEventListener('click', () => {
+    settingsDialog.close();
     void openSplitEditor(selectedProfile()?.name || '');
   });
   splitToggle.addEventListener('click', () => action('split-toggle', async () => {

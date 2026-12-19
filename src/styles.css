@@ -107,14 +107,14 @@ button:disabled { cursor: not-allowed; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: stretch;
-  gap: 24px;
-  padding: 28px 24px 24px;
+  gap: 18px 24px;
+  padding: 24px;
   overflow: visible;
 }
 .connection-heading { grid-column: 1 / -1; text-align: center; position: relative; padding-bottom: 8px; }
 .connection-heading h2 { font-size: clamp(22px, 2.5vw, 32px); font-weight: 900; color: var(--color-secondary); text-transform: uppercase; }
 .has-warp > .absolute { border-radius: inherit; }
-.connection-heading p { margin-top: 8px; font-size: 13px; color: var(--color-on-surface-variant); }
+
 .has-warp > .zapret-connection, .connection-card {
   position: relative;
   z-index: 1;
@@ -166,6 +166,13 @@ button:disabled { cursor: not-allowed; }
   padding: 5px 10px;
   color: var(--color-on-surface-variant);
 }
+/* Keep the Home connection headers on one compact row; Telegram retains its layout. */
+.has-warp .provider-heading { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; margin-bottom: 20px; }
+.has-warp .provider-heading > .material-symbols-outlined { font-size: 28px; }
+.has-warp .provider-heading > :is(.provider-badge, h2) { grid-column: 3; margin: 0; justify-self: end; max-width: 132px; text-align: center; overflow-wrap: anywhere; }
+.has-warp .provider-title-row { min-width: 0; gap: 2px; }
+.has-warp .provider-title-row > .ui-icon-button { flex-shrink: 0; }
+.tunnel-provider-tabs { margin-bottom: 16px; }
 .provider-badge::before, .has-warp #hero-status::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 7px; }
 [data-state="connected"] .provider-badge { color: var(--color-secondary); }
 [data-state="error"] .provider-badge { color: var(--color-error-dim); }
@@ -174,12 +181,6 @@ button:disabled { cursor: not-allowed; }
 .ui-button-connect { margin-top: 12px; min-height: 56px; border: 2px solid var(--color-primary); border-radius: 16px; text-transform: uppercase; letter-spacing: .08em; }
 .ui-button-status { margin-top: 8px; min-height: 34px; color: var(--color-secondary); text-transform: uppercase; letter-spacing: .12em; font-size: 10px; border-color: color-mix(in srgb, var(--color-outline-variant) 50%, transparent); }
 .warp-secondary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
-.warp-home-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--color-outline-variant) 62%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--color-surface-container-high) 42%, transparent); }
-.warp-home-rule { display: grid; grid-template-columns: 19px minmax(0, 1fr) auto; align-items: center; min-width: 0; column-gap: 9px; padding: 11px 12px; }
-.warp-home-rule + .warp-home-rule { border-left: 1px solid color-mix(in srgb, var(--color-outline-variant) 52%, transparent); }
-.warp-home-rule > .material-symbols-outlined { display: block; color: var(--color-secondary); font-size: 19px; line-height: 1; }
-.warp-home-rule-copy { display: flex; align-items: center; min-width: 0; min-height: 23px; }
-.warp-home-rule-copy strong { overflow: hidden; font-size: 11px; font-weight: 700; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 .warp-secondary-actions:has(#warp-open-settings[hidden]) { grid-template-columns: 1fr; }
 .warp-secondary-actions .ui-button-status { width: 100%; margin-top: 0; }
 .wiresock-profile-controls { grid-template-columns: minmax(0, 1fr) auto; }
@@ -187,8 +188,8 @@ button:disabled { cursor: not-allowed; }
 .has-warp .connection-actions { display: grid; gap: 8px; margin-top: auto; padding-top: 12px; }
 .connection-actions > :is(.ui-button, .warp-secondary-actions) { margin-top: 0; }
 @media (min-width: 741px) {
-  .has-warp:has(#connect-temp-btn:not(:disabled, .hidden)) .connection-actions { grid-template-rows: 56px 44px 40px; }
-  .has-warp:has(#connect-temp-btn:not(:disabled, .hidden)) .connection-actions > :last-child { grid-row: 3; }
+  .has-warp:has(#connect-temp-btn:not(:disabled, .hidden), #restart-zapret-btn:not([hidden])) .connection-actions { grid-template-rows: 56px 44px 40px; }
+  .has-warp:has(#connect-temp-btn:not(:disabled, .hidden), #restart-zapret-btn:not([hidden])) .connection-actions > :last-child { grid-row: 3; }
 }
 :is(#connect-btn, .connection-card .ui-button-connect, #telegram-toggle) { border: 2px solid var(--color-primary); background: transparent; color: var(--color-primary); transition: background-color .2s, color .2s, border-color .2s; }
 :is(#connect-btn, #telegram-toggle) > span { color: inherit; }
@@ -199,12 +200,12 @@ button:disabled { cursor: not-allowed; }
 :is(#connect-btn, #telegram-toggle):hover:not(:disabled) :is(#connect-btn-icon, #telegram-toggle-icon), #warp-connect:hover:not(:disabled) > .material-symbols-outlined { transform: rotate(12deg); }
 :is(#check-status-btn, #warp-refresh, #warp-open-settings) { background: transparent; border: 1px solid color-mix(in srgb, var(--color-outline-variant) 20%, transparent); color: var(--color-secondary); transition: background-color .2s, border-color .2s; }
 :is(#check-status-btn, #warp-refresh, #warp-open-settings):hover:not(:disabled) { background: var(--color-surface-container-highest); border-color: color-mix(in srgb, var(--color-secondary) 50%, transparent); }
-:is(#check-status-btn-icon, #warp-refresh > .material-symbols-outlined) { transition: transform .2s ease; }
-#check-status-btn:hover:not(:disabled) #check-status-btn-icon, #warp-refresh:hover:not(:disabled) > .material-symbols-outlined { transform: translateY(-1px); }
+#check-status-btn-icon { transition: transform .2s ease; }
+#check-status-btn:hover:not(:disabled) #check-status-btn-icon { transform: translateY(-1px); }
 @media (prefers-reduced-motion: reduce) {
-  :is(#connect-btn, #telegram-toggle) :is(#connect-btn-icon, #telegram-toggle-icon), #warp-connect > .material-symbols-outlined, #check-status-btn #check-status-btn-icon, #warp-refresh > .material-symbols-outlined { transition: none; transform: none; }
+  :is(#connect-btn, #telegram-toggle) :is(#connect-btn-icon, #telegram-toggle-icon), #warp-connect > .material-symbols-outlined, #check-status-btn #check-status-btn-icon { transition: none; transform: none; }
   :is(#connect-btn, #telegram-toggle):hover:not(:disabled) :is(#connect-btn-icon, #telegram-toggle-icon), #warp-connect:hover:not(:disabled) > .material-symbols-outlined,
-  #check-status-btn:hover:not(:disabled) #check-status-btn-icon, #warp-refresh:hover:not(:disabled) > .material-symbols-outlined { transform: none; }
+  #check-status-btn:hover:not(:disabled) #check-status-btn-icon { transform: none; }
 }
 /* Both connection cards share control geometry; the legacy home is untouched. */
 .has-warp :is(#strategy-trigger, #warp-mode-trigger) { box-sizing: border-box; height: 48px; min-height: 48px; padding: 12px 16px; font-size: 14px; line-height: 20px; font-weight: 400; text-align: left; }
@@ -216,8 +217,10 @@ button:disabled { cursor: not-allowed; }
 .has-warp :is(#connect-btn, .connection-actions .ui-button-connect) > span { font-size: inherit; line-height: inherit; letter-spacing: inherit; }
 .has-warp :is(#connect-btn-icon, .connection-actions .ui-button-connect > .material-symbols-outlined) { font-size: 24px; line-height: 24px; }
 .has-warp .connection-actions :is(#check-status-btn, .ui-button-status) { box-sizing: border-box; height: 40px; min-height: 40px; padding: 0 16px; border-radius: 12px; font-size: 10px; line-height: 14px; font-weight: 700; letter-spacing: .16em; }
+.connection-actions #restart-zapret-btn { min-height: 44px; margin-top: 0; }
+.has-warp .connection-actions #restart-zapret-btn { height: 44px; }
 .has-warp #check-status-btn > span { font-size: inherit; line-height: inherit; letter-spacing: inherit; }
-.has-warp :is(#check-status-btn-icon, #warp-refresh > .material-symbols-outlined) { font-size: 18px; line-height: 18px; }
+.has-warp #check-status-btn-icon { font-size: 18px; line-height: 18px; }
 .warp-proxy { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--color-outline-variant); }
 .warp-proxy-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; }
 .warp-proxy-summary > span { color: var(--color-on-surface-variant); }
@@ -278,7 +281,7 @@ button:disabled { cursor: not-allowed; }
 .warp-modal-copy { color: var(--color-on-surface-variant); font-size: 13px; line-height: 1.65; white-space: pre-line; }
 .warp-path-code { display: block; margin-top: 16px; padding: 12px; border-radius: 10px; background: var(--color-surface-container-high); color: var(--color-on-surface); font-family: inherit; font-size: 13px; overflow-wrap: anywhere; }
 .warp-copy-button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
-@media (max-width: 620px) { .warp-proxy-editor { grid-template-columns: 1fr; } .warp-port-form { grid-column: auto; } .warp-port-controls #warp-port { width: 100%; } .warp-rule-grid, .warp-home-rules { grid-template-columns: 1fr; } .warp-home-rule + .warp-home-rule { border-top: 1px solid color-mix(in srgb, var(--color-outline-variant) 52%, transparent); border-left: 0; } .warp-add-row { align-items: stretch; flex-direction: column; } .warp-section-actions { width: 100%; margin-left: 0; justify-content: flex-end; } .warp-connection-row { grid-template-columns: 36px minmax(0, 1fr); } .warp-connection-state { grid-column: 2; justify-self: start; } }
+@media (max-width: 620px) { .warp-proxy-editor { grid-template-columns: 1fr; } .warp-port-form { grid-column: auto; } .warp-port-controls #warp-port { width: 100%; } .warp-rule-grid { grid-template-columns: 1fr; } .warp-add-row { align-items: stretch; flex-direction: column; } .warp-section-actions { width: 100%; margin-left: 0; justify-content: flex-end; } .warp-connection-row { grid-template-columns: 36px minmax(0, 1fr); } .warp-connection-state { grid-column: 2; justify-self: start; } }
 .warp-error { margin-top: 12px; font-size: 12px; line-height: 1.5; color: var(--color-error-dim); overflow-wrap: anywhere; }
 .has-warp :is(#strategy-trigger, #warp-mode-trigger):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
 #warp-mode-trigger:disabled { opacity: .55; cursor: not-allowed; }

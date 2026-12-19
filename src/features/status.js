@@ -13,6 +13,12 @@ export function updateStatusUI(status) {
 
   const trigger = $('strategy-trigger');
   const tempBtn = $('connect-temp-btn');
+  const restartBtn = $('restart-zapret-btn');
+  if (restartBtn) {
+    restartBtn.hidden = !status.running;
+    restartBtn.disabled = state.connectionInProgress || !status.running || !status.strategy ||
+      !['service', 'temporary'].includes(status.mode);
+  }
   if (status.running) {
 
     const lamp = $('status-lamp-divider');
@@ -68,7 +74,7 @@ export function updateStatusUI(status) {
     if (btn) btn.dataset.action = 'start';
 
     if (tempBtn) {
-      tempBtn.disabled = false;
+      tempBtn.disabled = state.connectionInProgress;
       tempBtn.classList.remove('hidden');
     }
     if (trigger) trigger.disabled = false;

@@ -1,6 +1,19 @@
 /* Honor hidden attributes even on controls with an authored display value. */
 [hidden] { display: none !important; }
 
+/* Match the status-query glyph across providers; override the unlayered
+   Material Symbols default size, without resizing icons in other controls. */
+.ui-button-status-check > .material-symbols-outlined {
+  font-size: 18px;
+  line-height: 18px;
+  transition: transform .2s ease;
+}
+.ui-button-status-check:hover:not(:disabled) > .material-symbols-outlined { transform: translateY(-1px); }
+@media (prefers-reduced-motion: reduce) {
+  .ui-button-status-check > .material-symbols-outlined,
+  .ui-button-status-check:hover:not(:disabled) > .material-symbols-outlined { transition: none; transform: none; }
+}
+
 @layer components {
 /* Reusable controls. Feature styles own composition, never a second visual skin. */
 :root {
