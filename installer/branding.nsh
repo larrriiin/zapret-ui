@@ -17,6 +17,20 @@
   Push $R0
   Push $R1
 
+  ; Tauri versions that look up the installation directory under the
+  ; manufacturer key cannot find installations made with the old publisher.
+  ; Restore that location in the selected scope, including after an update
+  ; has run the old uninstaller (which keeps the saved install directory).
+  ReadRegStr $R0 SHCTX "Software\${MANUFACTURER}\${PRODUCTNAME}" ""
+  ${If} $R0 == ""
+    ReadRegStr $R0 SHCTX "Software\alexx\${PRODUCTNAME}" ""
+    ${If} $R0 != ""
+      StrCpy $INSTDIR "$R0"
+      SetOutPath "$INSTDIR"
+      Goto publisher_migration_done
+    ${EndIf}
+  ${EndIf}
+
   StrCpy $R0 ""
   ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZAPRET" "InstallLocation"
   ${If} $R0 != ""
@@ -47,6 +61,7 @@
     SetOutPath "$INSTDIR"
   ${EndIf}
 
+  publisher_migration_done:
   Pop $R1
   Pop $R0
 !macroend
@@ -64,11 +79,19 @@
     CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   ${EndIf}
 
+  ; The new manufacturer key now owns the location. Clear only the old
+  ; location in the selected scope when it points to this installation.
+  ReadRegStr $R0 SHCTX "Software\alexx\${PRODUCTNAME}" ""
+  ${If} $R0 == $INSTDIR
+    DeleteRegValue SHCTX "Software\alexx\${PRODUCTNAME}" ""
+    DeleteRegKey /ifempty SHCTX "Software\alexx\${PRODUCTNAME}"
+  ${EndIf}
+
   ; The new PRODUCTNAME entry now owns the migrated installation.
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZAPRET"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZAPRET"
-  DeleteRegKey HKCU "Software\${MANUFACTURER}\ZAPRET"
-  DeleteRegKey HKLM "Software\${MANUFACTURER}\ZAPRET"
+  DeleteRegKey HKCU "Software\alexx\ZAPRET"
+  DeleteRegKey HKLM "Software\alexx\ZAPRET"
 
   Pop $R0
 !macroend

@@ -3,7 +3,6 @@ import { t } from '../lib/i18n.js';
 import { initWireSockRules } from './wiresock-rules.js';
 
 export function initWarpProfile(ruleOptions) {
-  const open = $('warp-profile-open');
   const dialog = $('warp-profile-dialog');
   const title = $('warp-profile-dialog-title');
   const hint = $('warp-profile-hint');
@@ -30,7 +29,7 @@ export function initWarpProfile(ruleOptions) {
   const error = $('warp-profile-error');
   let busy = false;
   let fileName = '';
-  let opener = open;
+  let opener;
   let onSaved = null;
   const rules = initWireSockRules($('warp-profile-rules'), ruleOptions, updateControls);
 
@@ -69,7 +68,7 @@ export function initWarpProfile(ruleOptions) {
     element.hidden = !key;
   }
 
-  function show(trigger = open, saved = null) {
+  function show(trigger, saved = null) {
     opener = trigger;
     onSaved = saved;
     form.reset();
@@ -81,7 +80,6 @@ export function initWarpProfile(ruleOptions) {
     updateControls();
     dialog.showModal();
   }
-  open.addEventListener('click', () => show());
   form.addEventListener('change', updateControls);
   form.addEventListener('invalid', event => {
     if (advanced.contains(event.target)) advanced.open = true;

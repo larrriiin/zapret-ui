@@ -1,7 +1,7 @@
 {
   "name": "zapret-ui",
   "private": true,
-  "version": "26.12.2",
+  "version": "26.12.3",
   "type": "module",
   "scripts": {
     "installer:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1",
@@ -19,6 +19,9 @@
     "test:first-run": "node --test scripts/first-run-state.test.mjs",
     "test:backup-import": "node --test scripts/backup-import.test.mjs",
     "test:status": "node --test scripts/status-check.test.mjs",
+    "test:zapret-restart-ui": "node --test scripts/zapret-restart-ui.test.mjs",
+    "test:theme": "node --test scripts/theme-ui.test.mjs",
+    "test:strategy-report": "node --test scripts/strategy-test-ui.test.mjs",
     "test:strategy-selection": "node --test scripts/strategy-selection.test.mjs",
     "test:filter-selection": "node --test scripts/filter-selection.test.mjs",
     "test:strategy-notes": "node --test scripts/strategy-notes.test.mjs",
@@ -36,15 +39,15 @@
   "devDependencies": {
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "autoprefixer": "^10.7.1",
-    "playwright-core": "^1.65.2",
-    "postcss": "^8.5.34",
+    "playwright-core": "^1.66.0",
+    "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   },
   "optionalDependencies": {
-    "@rolldown/binding-win32-x64-msvc": "^1.4.0",
+    "@rolldown/binding-win32-x64-msvc": "^1.5.0",
     "@tailwindcss/oxide-win32-x64-msvc": "^4.3.5"
   }
 }

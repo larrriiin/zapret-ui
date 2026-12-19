@@ -43,6 +43,14 @@ test('application rules: CRUD, failure rollback, priority, keyboard dropdowns, t
         const first = await page.locator(`#section-${section} > :first-child`).boundingBox();
         assert.ok(Math.abs(first.y - railBounds.y) <= 1, `${section}: first block at ${first.y}, rail at ${railBounds.y}`);
         assert.equal(await page.locator(`#section-${section}`).evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)');
+        if (section === 'telegram') {
+          assert.equal(await page.locator('#telegram-page-title.ui-page-title').textContent(), 'TG WS Proxy');
+          assert.ok((await page.locator('#telegram-card').boundingBox()).y > first.y + first.height);
+        }
+        if (section === 'warp-settings') {
+          assert.match(await page.locator('#warp-page-title.ui-page-title').textContent(), /Cloudflare WARP/);
+          assert.equal(await page.locator('#warp-profile-open').count(), 0);
+        }
         if (['home', 'settings', 'traffic'].includes(section)) await page.screenshot({ path: `artifacts/automations-qa/${theme}-${lang}-background-${section}.png` });
 
       }
@@ -107,6 +115,9 @@ test('application rules: CRUD, failure rollback, priority, keyboard dropdowns, t
       await page.click('#auto-choose');
       assert.equal(await page.inputValue('#auto-name'), 'game');
       await page.locator('#auto-icons [data-icon="sports_esports"]').click();
+      const zapretAction = await page.locator('#auto-zapret-trigger').boundingBox();
+      const warpAction = await page.locator('#auto-warp-trigger').boundingBox();
+      assert.equal(zapretAction.y, warpAction.y);
       await pick('warp', 'on');
       await pick('mode', 'proxy');
       await page.locator('[name="auto-route-source"][value="custom"]').check();
@@ -196,6 +207,25 @@ test('application rules: CRUD, failure rollback, priority, keyboard dropdowns, t
       await page.evaluate(() => { window.testFailSave = false; });
       await page.locator('#auto-list .auto-more').first().click(); await page.click('[data-action="auto_remove"]');
       await page.click('#confirm-modal-ok'); await page.waitForFunction(() => window.testConfig.rules.length === 1);
+      await page.click('#auto-add'); await page.click('#auto-choose');
+      await pick('warp', 'on'); await pick('mode', 'proxy'); await pick('client', 'wiresock');
+      assert.equal(await page.locator('#auto-mode-trigger').isVisible(), false);
+      assert.equal(await page.locator('#auto-proxy-picker').isVisible(), false);
+      await page.click('#auto-save'); await page.waitForSelector('#auto-editor-error:visible');
+      await pick('profile', 'Work VPN'); await page.click('#auto-save');
+      await page.waitForFunction(() => window.testConfig.rules.length === 2);
+      const wire = await page.evaluate(() => window.testConfig.rules[1]);
+      assert.equal(wire.warp_client, 'wiresock');
+      assert.equal(wire.wiresock_profile, 'Work VPN');
+      assert.equal(wire.warp_mode, null);
+      assert.equal(wire.warp_routes, null);
+      assert.match(await page.locator('#auto-list article').last().textContent(), /WireSock.*Work VPN/);
+      await page.locator('#auto-list .auto-more').last().click(); await page.click('[data-action="auto_edit"]');
+      assert.equal(await page.inputValue('#auto-profile'), 'Work VPN');
+      await pick('warp', 'off');
+      assert.equal(await page.locator('#auto-profile-trigger').isVisible(), false);
+      await page.click('#auto-save');
+      await page.waitForFunction(() => window.testConfig.rules[1].wiresock_profile === null);
       await page.close();
     }
   } finally { await browser?.close(); await server.close(); }

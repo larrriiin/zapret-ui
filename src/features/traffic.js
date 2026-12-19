@@ -193,7 +193,7 @@ function setStatus(snapshot) {
     text.textContent = `${t('traffic_error')}: ${snapshot.error}`;
     text.className = 'text-[10px] font-bold text-error-dim';
   } else if (monitor.running) {
-    dot.className = 'w-2 h-2 rounded-full bg-secondary shadow-[0_0_8px_rgba(83,221,252,.7)]';
+    dot.className = 'w-2 h-2 rounded-full bg-secondary shadow-[0_0_8px_var(--color-secondary)]';
     text.textContent = snapshot?.filter_active
       ? t('traffic_running_zapret')
       : t('traffic_running_no_filter');

@@ -46,6 +46,8 @@ Shared rules live in Tailwind's `components` layer so layout and state utilities
 
 Connection actions use `ui-button-connect` / `ui-button-status` in addition to the base button. They retain their prominent size and runtime state. The window titlebar, navigation rail, theme previews, charts, diagnostics reports, and onboarding window composition have distinct roles; share primitives inside them without forcing their layouts to match.
 
+For the Cloudflare and WireSock status-check buttons, also use `ui-button-status-check` with a direct `query_stats` Material Symbol. Its 18px icon and hover motion stay identical when the provider changes.
+
 Do not override shared height, radius, font or padding just because a control lives in WARP or Telegram. Add a named reusable variant if an actual density or semantic difference is necessary. Preserve IDs and behavior hooks when replacing visual classes.
 
 The update window in `src/features/updates.js` is the row reference. Place the component name and versions on the left and the status and action on the right. A module with update checks turned off shows its installed version and the disabled status.
@@ -106,7 +108,7 @@ The WARP settings and WireSock profile editor share `renderRuleList` in `src/fea
 
 The plus icon beside the WireSock profile selector opens a `ui-dialog` with creation and import actions. The split-tunneling dialog uses a `ui-switch` to edit the global rules for connections started from ZAPRET UI. Saving the switch applies to the next connection.
 
-The WireSock split-tunneling switch on Home controls whether connections started from ZAPRET UI use split rules. Changing the switch or selecting another profile reconnects an active WireSock tunnel. If disconnected, the app applies the choice at the next connection. Keep the rule editor accessible while the switch is off so saved rules can be reviewed and edited.
+Home connection cards keep only the provider switch, mode/profile, status and connection actions. Cloudflare startup and rule switches are in Cloudflare WARP settings; WireSock startup and split-tunneling switches are in the native connection settings dialog, opened by the same Settings action. The WireSock split-tunneling switch controls whether connections started from ZAPRET UI use split rules. Changing the switch or selecting another profile reconnects an active WireSock tunnel. If disconnected, the app applies the choice at the next connection. Keep the rule editor accessible while the switch is off so saved rules can be reviewed and edited.
 
 At startup, center the main window within the work area of the monitor under the pointer. Measure Home after detecting the installed tunnel clients and loading local fonts. Fit the measured height with 24px of extra space, applying the monitor's DPI and the configured minimum size where it fits. Keep the same size as the user navigates. Overflow stays in the central scroll area.
 
@@ -137,3 +139,14 @@ Reference: `src/tray.html` and `src/tray.js`. The right-click tray menu is a sep
 Tray density uses the shared `ui-select-option-sm` variant (32px rows, 12px labels). The `ui-select-popup-window` variant removes the web border, radius and shadow because the native window owns its outer edge; never nest a rounded CSS frame inside an opaque native popup. Provider labels use `ui-status-dot` with `data-active="true"` for the semantic success green, otherwise semantic error red; show the dot in the provider action row, with status text only in its accessible name. Runtime booleans drive these indicators, never translated label parsing.
 
 The tray menu initially focuses its menu container, without selecting a row. Arrow keys and Tab enter the action list. The strategy row displays the current/last strategy name with a trailing chevron and opens the strategy list; do not duplicate strategy or connection statuses in separate summary rows.
+
+
+## Strategy test reports
+
+Reference: `src/components/modals/wizard.html` and `src/features/wizard.js`.
+Each strategy uses the standard `ui-disclosure` summary (name, check counts, and state) and expands into a list of targets. Each target shows the original suite, endpoint, and individual protocol outcomes with text as well as color. HTTP status codes represent received responses; missing checks and TCP connection failures are distinct. Target layout lives in `src/features/strategy-test-report.css`. The custom target editor uses a native `ui-dialog`, a multiline `ui-field`, and the ordinary Cancel/Save actions.
+
+
+## Appearance and user themes
+
+Reference: `src/components/sections/settings.html`, `src/features/theme.js` and `src/features/theme-palette.js`. Built-in themes retain their primary accent swatches and a separately saved secondary accent color. The Windows choice follows native Windows UISettings colors (including accent shades) and generates neutral panel elevations from the system background. Named themes can customize the primary and secondary accents, background, panel and text; the app derives related tokens and independent button foregrounds. Semantic success, warning and error remain separate from branding accents. User themes use the existing WebView profile storage, with a versioned JSON import/export through native file dialogs. Theme editing uses a native `ui-dialog`, shared fields/actions, a compact preview and contrast feedback; cancellation does not apply the draft. The same theme module applies to onboarding and the tray.

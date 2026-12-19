@@ -29,6 +29,7 @@ use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri_plugin_notification::NotificationExt;
 
+mod appearance;
 mod automations;
 mod core;
 mod diagnostic_probes;
@@ -43,6 +44,7 @@ mod status_files;
 mod strategy_test;
 mod telegram;
 mod traffic_monitor;
+mod tunnels;
 #[cfg(windows)]
 mod windows_processes;
 #[cfg(windows)]
@@ -157,6 +159,15 @@ fn restart_context(
             format!("Cannot {operation} while zapret is running: launch mode is unknown")
         })?,
     )))
+}
+
+fn manual_restart_target(status: ZapretStatus) -> Result<(String, String), String> {
+    let (strategy, mode) = restart_context(status, "restart Zapret")?
+        .ok_or_else(|| "Zapret is not running".to_string())?;
+    if !matches!(mode.as_str(), "service" | "temporary") {
+        return Err(format!("Unknown Zapret launch mode: {mode}"));
+    }
+    Ok((strategy, mode))
 }
 
 fn strategy_after_engine_change(
@@ -1701,13 +1712,6 @@ fn start_zapret(
         return Err(format!("Invalid mode: {}", mode));
     }
 
-    // A temporary strategy is our child, so stop it through its process handle
-    // instead of killing unrelated winws.exe instances by image name.
-    if let Some(mut child) = state.temp_process_child.lock_unpoisoned().take() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-
     let dir = find_binaries_dir();
     // Стратегии из каталога, как и прежние BAT-файлы, ожидают эти списки.
     ensure_strategy_user_lists(&dir)?;
@@ -1717,6 +1721,17 @@ fn start_zapret(
     let zapret2 = executable
         .file_name()
         .is_some_and(|name| name == "winws2.exe");
+
+    // Validate the strategy before stopping the old process. Keep its handle
+    // and abort if termination fails, rather than launching a second child.
+    {
+        let mut child_lock = state.temp_process_child.lock_unpoisoned();
+        if let Some(child) = child_lock.as_mut() {
+            owned_process::stop(child)
+                .map_err(|error| format!("Cannot stop the temporary Zapret process: {error}"))?;
+        }
+        *child_lock = None;
+    }
 
     if mode == "service" {
         let args = if zapret2 {
@@ -1849,6 +1864,37 @@ try {{
     *state.last_strategy.lock_unpoisoned() = Some(strategy);
     *state.zapret_status.lock_unpoisoned() = None;
     Ok("Connected".into())
+}
+
+/// Restart the active strategy in its actual launch mode, not the UI selection.
+#[tauri::command]
+fn restart_zapret(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    privileges::require("service")?;
+    let _operation = CoreOperationGuard::acquire()?;
+    if strategy_test::is_running() {
+        return Err("Cannot restart Zapret while strategy testing is in progress".into());
+    }
+    let (strategy, mode) = manual_restart_target(read_zapret_status(&state))?;
+    if mode == "temporary" {
+        let mut child_lock = state.temp_process_child.lock_unpoisoned();
+        let child = child_lock
+            .as_mut()
+            .ok_or_else(|| "The temporary Zapret process is not owned by ZAPRET UI".to_string())?;
+        if child
+            .try_wait()
+            .map_err(|error| error.to_string())?
+            .is_some()
+        {
+            return Err("The temporary Zapret process is no longer running".into());
+        }
+    }
+
+    // start_zapret stops the registered service (or the owned child) before
+    // creating the replacement and re-applies the current strategy arguments.
+    // Do not call stop_zapret for a temporary restart: it also deletes services.
+    let result = start_zapret(app, strategy, mode, state.clone()).map(|_| ());
+    *state.zapret_status.lock_unpoisoned() = None;
+    result
 }
 
 const STOP_ZAPRET_SERVICE_SCRIPT: &str = r#"$ErrorActionPreference = 'Continue'
@@ -2830,9 +2876,9 @@ mod temporary_cleanup_tests {
         assert!(!is_update_notification_action(None, "tap"));
     }
     use super::{
-        game_filter_settings, replace_path_case_insensitive, restart_context,
-        valid_game_filter_range, CoreOperationGuard, OwnedDirectoryCleanup, ZapretStatus,
-        ELEVATED_PS_LAUNCH_COMMAND, STOP_ZAPRET_SERVICE_SCRIPT,
+        game_filter_settings, manual_restart_target, replace_path_case_insensitive,
+        restart_context, valid_game_filter_range, CoreOperationGuard, OwnedDirectoryCleanup,
+        ZapretStatus, ELEVATED_PS_LAUNCH_COMMAND, STOP_ZAPRET_SERVICE_SCRIPT,
     };
 
     #[test]
@@ -2909,6 +2955,34 @@ mod temporary_cleanup_tests {
         )
         .unwrap_err()
         .contains("active strategy is unknown"));
+    }
+
+    #[test]
+    fn manual_restart_uses_only_the_known_running_strategy_and_mode() {
+        for mode in ["service", "temporary"] {
+            assert_eq!(
+                manual_restart_target(ZapretStatus {
+                    running: true,
+                    strategy: Some("general (ALT12)".into()),
+                    mode: Some(mode.into()),
+                })
+                .unwrap(),
+                ("general (ALT12)".into(), mode.into())
+            );
+        }
+        for (running, strategy, mode) in [
+            (false, Some("general"), Some("service")),
+            (true, None, Some("service")),
+            (true, Some("general"), None),
+            (true, Some("general"), Some("unknown")),
+        ] {
+            assert!(manual_restart_target(ZapretStatus {
+                running,
+                strategy: strategy.map(str::to_string),
+                mode: mode.map(str::to_string),
+            })
+            .is_err());
+        }
     }
 
     #[test]
@@ -3784,6 +3858,10 @@ struct TestResult {
     avg_ping_ms: i32,
     #[serde(default)]
     score: i32,
+    #[serde(default)]
+    targets: Vec<strategy_test::TargetResult>,
+    #[serde(default)]
+    incomplete: bool,
 }
 
 impl TestResult {
@@ -3816,6 +3894,8 @@ impl TestResult {
             ping_fail,
             avg_ping_ms,
             score,
+            targets: Vec::new(),
+            incomplete: false,
         }
     }
 
@@ -3845,6 +3925,8 @@ impl TestResult {
         let dpi_http = rate(dpi.http_ok, dpi.http_error);
         let ping = rate(standard.ping_ok, standard.ping_fail);
         result.score = standard_http * 6 + dpi_http * 3 + ping;
+        result.targets = standard.targets;
+        result.targets.extend(dpi.targets);
         result
     }
 }
@@ -4332,8 +4414,9 @@ fn finish_setup_window(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_tunnel_installations() -> serde_json::Value {
+fn get_tunnel_installations(settings: State<'_, tunnels::Store>) -> serde_json::Value {
     serde_json::json!({
+        "settings": &*settings.lock_unpoisoned(),
         "warp": providers::warp::discover().is_some(),
         "wiresock": providers::wiresock::is_installed(),
     })
@@ -4559,6 +4642,7 @@ pub fn run() {
         })
         .manage(automations::Store::default())
         .setup(|app| {
+            tunnels::initialize(app.handle());
             if let Err(error) = prepare_main_window(app.handle()) {
                 eprintln!("Cannot fit the main window to the monitor: {error}");
             }
@@ -4866,6 +4950,7 @@ pub fn run() {
             finish_setup_window,
             show_app_window,
             get_tunnel_installations,
+            tunnels::save_tunnel_preferences,
             fit_initial_window_height,
             get_strategies,
             remember_strategy_selection,
@@ -4885,11 +4970,15 @@ pub fn run() {
             set_active_fake,
             start_zapret,
             stop_zapret,
+            restart_zapret,
             read_user_list,
             write_user_list,
             add_to_user_list,
             remove_from_user_list,
             save_user_list_to_file,
+            appearance::get_windows_palette,
+            appearance::export_theme_file,
+            appearance::import_theme_file,
             export_backup_file,
             import_backup_file,
             update_ipset_list,
@@ -4908,6 +4997,8 @@ pub fn run() {
             precheck_tests,
             save_test_results,
             load_test_results,
+            strategy_test::load_custom_test_targets,
+            strategy_test::save_custom_test_targets,
             update_tray_translations,
             exit_app,
             check_site,
