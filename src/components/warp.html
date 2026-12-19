@@ -21,6 +21,12 @@
       <button id="aux-provider-warp" type="button" class="ui-tab" aria-pressed="true">Cloudflare</button>
       <button id="aux-provider-wiresock" type="button" class="ui-tab" aria-pressed="false">WireSock</button>
     </div>
+    <div class="flex items-center justify-between gap-3 mb-3">
+      <label for="tunnel-start" class="text-sm font-medium" data-i18n="tunnel_start"></label>
+      <button id="tunnel-start" type="button" class="ui-switch ui-switch-sm" role="switch" aria-checked="false" aria-describedby="tunnel-start-note" disabled></button>
+    </div>
+    <p id="tunnel-start-note" class="warp-connection-copy mb-3" hidden></p>
+    <p id="tunnel-start-error" class="warp-error" role="alert" hidden></p>
     <div id="warp-native-panel" class="contents">
     <label id="warp-mode-title" class="provider-label" for="warp-mode-trigger" data-i18n="warp_mode"></label>
     <div id="warp-mode-dropdown" class="relative">

@@ -1,5 +1,6 @@
 //! Application rules run outside the webview, including while minimized.
 use super::*;
+use crate::tunnels::Client;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -26,6 +27,9 @@ pub struct Rule {
     zapret: Action,
     strategy: Option<String>,
     warp: Action,
+    #[serde(default)]
+    warp_client: Client,
+    wiresock_profile: Option<String>,
     warp_mode: Option<String>,
     #[serde(default)]
     warp_routes: Option<providers::warp::ProxySelection>,
@@ -109,6 +113,18 @@ fn validate(config: &Config) -> Result<(), String> {
             if !is_safe_strategy_name(s) {
                 return Err("Invalid strategy".into());
             }
+        }
+        let wire = r.warp_client == Client::WireSock;
+        if wire && (r.warp_mode.is_some() || r.warp_routes.is_some()) {
+            return Err("WireSock cannot use Cloudflare settings".into());
+        }
+        match &r.wiresock_profile {
+            Some(name)
+                if wire
+                    && r.warp == Action::On
+                    && providers::wiresock::valid_profile_name(name) => {}
+            None if !wire || r.warp != Action::On => {}
+            _ => return Err("wiresock_profile_missing".into()),
         }
         if let Some(m) = &r.warp_mode {
             if ![
@@ -211,11 +227,27 @@ fn running_paths() -> Result<HashSet<String>, String> {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct Snapshot {
+    // on/choice describe Zapret or Cloudflare. A running WireSock tunnel
+    // also carries its source profile so a manual switch is observable.
     on: bool,
+    wiresock_profile: Option<String>,
     choice: Option<String>,
     launch: Option<String>,
     routes: Option<providers::warp::ProxySelection>,
 }
+impl Snapshot {
+    fn connected(&self) -> bool {
+        self.on || self.wiresock_profile.is_some()
+    }
+
+    fn stop(&mut self, client: Client) {
+        match client {
+            Client::WireSock => self.wiresock_profile = None,
+            Client::Warp => self.on = false,
+        }
+    }
+}
+
 fn read(app: &tauri::AppHandle, warp: bool) -> Result<Snapshot, String> {
     if warp {
         let s = tauri::async_runtime::block_on(providers::warp::get_warp_status())
@@ -223,14 +255,14 @@ fn read(app: &tauri::AppHandle, warp: bool) -> Result<Snapshot, String> {
         if let Some(e) = s.error {
             return Err(warp_error(e));
         }
-        if !s.installed {
-            return Err("WARP is not installed".into());
-        }
         if !matches!(s.state.as_str(), "connected" | "disconnected") {
             return Err("WARP is still changing connection state".into());
         }
         Ok(Snapshot {
             on: s.connected,
+            wiresock_profile: tauri::async_runtime::block_on(providers::wiresock::active_profile(
+                app,
+            ))?,
             choice: s.mode,
             launch: None,
             routes: s.application_routes,
@@ -242,6 +274,7 @@ fn read(app: &tauri::AppHandle, warp: bool) -> Result<Snapshot, String> {
         }
         Ok(Snapshot {
             on: s.running,
+            wiresock_profile: None,
             choice: s.strategy,
             launch: s.mode,
             routes: None,
@@ -255,8 +288,28 @@ fn warp_error(e: providers::warp::WarpError) -> String {
         format!("{}: {}", e.code, e.detail)
     }
 }
-fn write(app: &tauri::AppHandle, warp: bool, target: &Snapshot) -> Result<(), String> {
+fn write(
+    app: &tauri::AppHandle,
+    warp: bool,
+    current: &Snapshot,
+    target: &Snapshot,
+) -> Result<(), String> {
     if warp {
+        if let Some(profile) = &target.wiresock_profile {
+            tauri::async_runtime::block_on(providers::wiresock::activate_profile(app, profile))?;
+            refresh_tray_menu(app);
+            return Ok(());
+        }
+        if !target.on && current.wiresock_profile.is_some() {
+            tauri::async_runtime::block_on(providers::wiresock::disconnect_wiresock(app.clone()))?;
+            if !current.on && current.choice == target.choice && current.routes == target.routes {
+                refresh_tray_menu(app);
+                return Ok(());
+            }
+        }
+        if providers::warp::discover().is_none() {
+            return Err("WARP is not installed".into());
+        }
         let status = tauri::async_runtime::block_on(providers::warp::apply_application_connection(
             target.choice.clone(),
             target.on,
@@ -308,11 +361,15 @@ struct Slot {
     permission_denied: bool,
 }
 impl Slot {
-    fn close_target(&self, current: &Snapshot) -> Option<Snapshot> {
+    fn close_target(&self, current: &Snapshot, warp: bool) -> Option<Snapshot> {
         let previous = self.rule.as_ref()?;
         if previous.close_off {
             let mut target = current.clone();
-            target.on = false;
+            target.stop(if warp {
+                previous.warp_client
+            } else {
+                Client::Warp
+            });
             Some(target)
         } else if previous.restore {
             self.baseline.clone()
@@ -330,7 +387,7 @@ impl Slot {
             warp,
             rule,
             || read(app, warp),
-            |target| write(app, warp, target),
+            |current, target| write(app, warp, current, target),
         )
     }
     fn transition(
@@ -338,7 +395,7 @@ impl Slot {
         warp: bool,
         rule: Option<&Rule>,
         mut read_state: impl FnMut() -> Result<Snapshot, String>,
-        mut write_state: impl FnMut(&Snapshot) -> Result<(), String>,
+        mut write_state: impl FnMut(&Snapshot, &Snapshot) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.rule.is_none() && rule.is_none() {
             self.paused = false;
@@ -359,18 +416,18 @@ impl Slot {
                 // can still be disconnected; never reconnect from an unknown state.
                 if warp && rule.is_none() {
                     if let Some(last) = self.applied.as_ref() {
-                        let target = self.close_target(last);
+                        let target = self.close_target(last, warp);
                         if target
                             .as_ref()
-                            .is_none_or(|target| self.failed && target.on)
+                            .is_none_or(|target| self.failed && target.connected())
                         {
                             *self = Self::default();
                             return Ok(());
                         }
-                        if let Some(target) = target.filter(|target| !target.on) {
+                        if let Some(target) = target.filter(|target| !target.connected()) {
                             self.paused = true;
                             self.failed = true;
-                            write_state(&target)?;
+                            write_state(last, &target)?;
                             *self = Self::default();
                             return Ok(());
                         }
@@ -381,7 +438,8 @@ impl Slot {
         };
         if self.applied.as_ref().is_some_and(|s| {
             if self.failed {
-                s.choice != current.choice
+                s.wiresock_profile != current.wiresock_profile
+                    || s.choice != current.choice
                     || s.launch != current.launch
                     || s.routes != current.routes
             } else {
@@ -397,7 +455,10 @@ impl Slot {
         }
         if self.failed
             && rule.is_none()
-            && (!warp || self.close_target(&current).is_none_or(|target| target.on))
+            && (!warp
+                || self
+                    .close_target(&current, warp)
+                    .is_none_or(|target| target.connected()))
         {
             *self = Self::default();
             return Ok(());
@@ -406,6 +467,8 @@ impl Slot {
             a.id == b.id
                 && a.zapret == b.zapret
                 && a.strategy == b.strategy
+                && a.warp_client == b.warp_client
+                && a.wiresock_profile == b.wiresock_profile
                 && a.warp == b.warp
                 && a.warp_mode == b.warp_mode
                 && a.warp_routes == b.warp_routes
@@ -425,10 +488,15 @@ impl Slot {
             self.baseline = Some(current.clone());
         }
         if rule.is_none() && self.rule.as_ref().is_some_and(|r| r.close_off) {
-            target = current.clone();
-            target.on = false;
+            target = self.close_target(&current, warp).unwrap();
         }
-        if let Some(r) = rule {
+        if let Some(r) = rule.filter(|r| warp && r.warp_client == Client::WireSock) {
+            target.wiresock_profile = r.wiresock_profile.clone();
+            if r.warp == Action::On {
+                target.on = false;
+                target.routes = None;
+            }
+        } else if let Some(r) = rule {
             let (action, choice) = if warp {
                 (&r.warp, &r.warp_mode)
             } else {
@@ -443,6 +511,9 @@ impl Slot {
                 target.choice = choice.clone();
             }
             if warp {
+                if target.on {
+                    target.wiresock_profile = None;
+                }
                 target.routes = if target.choice.as_deref() == Some("proxy") {
                     r.warp_routes.clone()
                 } else {
@@ -463,8 +534,11 @@ impl Slot {
         }
         self.paused = true;
         self.failed = true;
-        if target != current || (warp && rule.is_some()) {
-            if let Err(error) = write_state(&target) {
+        let apply_cloudflare = warp
+            && rule.is_some_and(|r| r.warp_client == Client::Warp)
+            && target.wiresock_profile.is_none();
+        if target != current || apply_cloudflare {
+            if let Err(error) = write_state(&current, &target) {
                 self.permission_denied = error.contains(privileges::ADMIN_REQUIRED);
                 return Err(error);
             }
@@ -501,6 +575,7 @@ pub fn start(app: tauri::AppHandle) {
         }
     }
     std::thread::spawn(move || {
+        tunnels::start(&app);
         let mut seen = HashMap::<String, Instant>::new();
         let restored = privileges::automation_handoff();
         let (mut zapret, mut warp) = (restored.zapret, restored.warp);
@@ -607,6 +682,99 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     #[test]
+    fn old_rules_default_to_cloudflare_and_wire_requires_a_valid_profile() {
+        let mut value = serde_json::to_value(Rule {
+            id: "game".into(),
+            name: "Game".into(),
+            path: r"C:\Games\game.exe".into(),
+            warp: Action::On,
+            ..Default::default()
+        })
+        .unwrap();
+        value.as_object_mut().unwrap().remove("warp_client");
+        value.as_object_mut().unwrap().remove("wiresock_profile");
+        let mut rule: Rule = serde_json::from_value(value).unwrap();
+        assert_eq!(rule.warp_client, Client::Warp);
+        let valid = |rule: &Rule| {
+            validate(&Config {
+                enabled: true,
+                rules: vec![rule.clone()],
+            })
+            .is_ok()
+        };
+        assert!(valid(&rule));
+        rule.warp_client = Client::WireSock;
+        assert!(!valid(&rule));
+        rule.wiresock_profile = Some("-invalid".into());
+        assert!(!valid(&rule));
+        rule.wiresock_profile = Some("Home VPN".into());
+        assert!(valid(&rule));
+        rule.warp_mode = Some("proxy".into());
+        assert!(!valid(&rule));
+    }
+
+    fn wire_rule(name: &str) -> Rule {
+        Rule {
+            id: "wire".into(),
+            warp_client: Client::WireSock,
+            warp: Action::On,
+            wiresock_profile: Some(name.into()),
+            restore: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn changing_wire_profile_and_restoring_cloudflare() {
+        let original = snapshot(true, "proxy");
+        let state = RefCell::new(original.clone());
+        let mut slot = Slot::default();
+        for profile in ["Home", "Work"] {
+            step(&mut slot, &state, Some(&wire_rule(profile)));
+            assert!(!state.borrow().on);
+            assert_eq!(state.borrow().wiresock_profile.as_deref(), Some(profile));
+        }
+        step(&mut slot, &state, None);
+        assert_eq!(*state.borrow(), original);
+    }
+
+    #[test]
+    fn cloudflare_restores_wire_and_manual_profile_changes_win() {
+        let mut original = snapshot(false, "warp");
+        original.wiresock_profile = Some("Home".into());
+        let state = RefCell::new(original.clone());
+        let mut slot = Slot::default();
+        let cloudflare = Rule {
+            warp: Action::On,
+            restore: true,
+            ..Default::default()
+        };
+        step(&mut slot, &state, Some(&cloudflare));
+        assert!(state.borrow().on);
+        assert_eq!(state.borrow().wiresock_profile, None);
+        step(&mut slot, &state, None);
+        assert_eq!(*state.borrow(), original);
+        step(&mut slot, &state, Some(&wire_rule("Work")));
+        state.borrow_mut().wiresock_profile = Some("Manual".into());
+        step(&mut slot, &state, None);
+        assert_eq!(state.borrow().wiresock_profile.as_deref(), Some("Manual"));
+    }
+
+    #[test]
+    fn wire_close_off_does_not_restore_cloudflare() {
+        let state = RefCell::new(snapshot(true, "warp"));
+        let mut slot = Slot::default();
+        let rule = Rule {
+            restore: false,
+            close_off: true,
+            ..wire_rule("Work")
+        };
+        step(&mut slot, &state, Some(&rule));
+        step(&mut slot, &state, None);
+        assert!(!state.borrow().connected());
+    }
+
+    #[test]
     fn elevation_handoff_keeps_the_original_baseline_until_the_game_closes() {
         let state = RefCell::new(snapshot(false, "warp"));
         let original = state.borrow().clone();
@@ -700,7 +868,7 @@ mod tests {
                 true,
                 Some(&rule),
                 || Ok(state.borrow().clone()),
-                |_| {
+                |_, _| {
                     *writes.borrow_mut() += 1;
                     Ok(())
                 },
@@ -748,7 +916,7 @@ mod tests {
             true,
             Some(&rule),
             || Ok(state.borrow().clone()),
-            |_| panic!("cosmetic edit must not write"),
+            |_, _| panic!("cosmetic edit must not write"),
         )
         .unwrap();
     }
@@ -777,6 +945,7 @@ mod tests {
     fn snapshot(on: bool, choice: &str) -> Snapshot {
         Snapshot {
             on,
+            wiresock_profile: None,
             choice: Some(choice.into()),
             launch: None,
             routes: None,
@@ -787,7 +956,7 @@ mod tests {
             true,
             rule,
             || Ok(state.borrow().clone()),
-            |target| {
+            |_, target| {
                 *state.borrow_mut() = target.clone();
                 Ok(())
             },
@@ -869,7 +1038,7 @@ mod tests {
                 true,
                 Some(&rule),
                 || Ok(state.borrow().clone()),
-                |target| {
+                |_, target| {
                     *state.borrow_mut() = target.clone();
                     Err("failed".into())
                 }
@@ -880,7 +1049,7 @@ mod tests {
             true,
             Some(&rule),
             || Ok(state.borrow().clone()),
-            |_| panic!("must not retry"),
+            |_, _| panic!("must not retry"),
         )
         .unwrap();
         step(&mut slot, &state, None);
@@ -902,7 +1071,7 @@ mod tests {
             true,
             None,
             || Err("warp_connection_failed: Unable".into()),
-            |target| {
+            |_, target| {
                 assert!(!target.on);
                 *state.borrow_mut() = target.clone();
                 Ok(())
@@ -927,7 +1096,7 @@ mod tests {
                 true,
                 Some(&rule),
                 || Err("warp_busy".into()),
-                |_| panic!("must not write")
+                |_, _| panic!("must not write")
             )
             .is_err());
         assert!(!slot.paused);
@@ -949,7 +1118,7 @@ mod tests {
                 true,
                 None,
                 || Ok(state.borrow().clone()),
-                |_| Err("warp_busy".into())
+                |_, _| Err("warp_busy".into())
             )
             .is_err());
         assert!(slot.rule.is_some());
@@ -974,7 +1143,7 @@ mod tests {
                     true,
                     Some(&rule),
                     || Ok(state.borrow().clone()),
-                    |target| {
+                    |_, target| {
                         *state.borrow_mut() = target.clone();
                         Err("failed".into())
                     }
@@ -985,7 +1154,7 @@ mod tests {
                 true,
                 None,
                 || Ok(state.borrow().clone()),
-                |_| panic!("manual mode must survive"),
+                |_, _| panic!("manual mode must survive"),
             )
             .unwrap();
             assert_eq!(*state.borrow(), snapshot(true, "doh"));
@@ -1002,7 +1171,7 @@ mod tests {
                 true,
                 Some(&rule),
                 || Ok(state.borrow().clone()),
-                |target| {
+                |_, target| {
                     *state.borrow_mut() = target.clone();
                     Err("failed".into())
                 }
@@ -1012,7 +1181,7 @@ mod tests {
             true,
             None,
             || Ok(state.borrow().clone()),
-            |_| panic!("failed action must not reconnect"),
+            |_, _| panic!("failed action must not reconnect"),
         )
         .unwrap();
         assert!(!state.borrow().on);

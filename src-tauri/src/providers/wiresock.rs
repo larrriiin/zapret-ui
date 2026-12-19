@@ -255,6 +255,44 @@ pub async fn get_wiresock_status(app: tauri::AppHandle) -> WireSockStatus {
     report
 }
 
+/// Use the original profile name even when a temporary split profile is active.
+pub(crate) async fn active_profile(app: &tauri::AppHandle) -> Result<Option<String>, &'static str> {
+    let Some(path) = locate() else {
+        return Ok(None);
+    };
+    let mut report = status(&path).await?;
+    split::global::describe(app, &mut report);
+    match report.state {
+        Some(State::Disconnected) => Ok(None),
+        Some(State::Connected) => report
+            .profile
+            .filter(|name| valid_profile_name(name))
+            .map(Some)
+            .ok_or("wiresock_status_unknown"),
+        _ => Err("wiresock_status_unknown"),
+    }
+}
+
+pub(crate) async fn activate_profile(
+    app: &tauri::AppHandle,
+    name: &str,
+) -> Result<(), &'static str> {
+    let active = active_profile(app).await?;
+    if active.as_deref() == Some(name) {
+        return Ok(());
+    }
+    // Check both the import list and generated files before disconnecting.
+    connect_profile(
+        app,
+        name.to_owned(),
+        is_generated(name),
+        active.is_some(),
+        connection_generation(),
+    )
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn prepare_warp_connection(switch: bool) -> Result<(), WarpError> {
     let Some(path) = locate() else { return Ok(()) };
     let state = match status(&path).await {

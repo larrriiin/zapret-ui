@@ -1,5 +1,19 @@
 # Cloudflare WARP integration
 
+## Startup and shutdown
+
+Home saves the last open client tab separately from the startup choice in
+`tunnels.json` in the application data directory. Start with ZAPRET UI is off
+by default. Turning it on replaces any other startup client. WireSock uses the
+profile selected on Home. Changing the profile updates the startup choice and
+deleting that profile disables startup. Application rules can temporarily use
+another client or profile.
+
+On confirmed Windows session end, a running ZAPRET UI asks the verified
+Cloudflare CLI to disconnect unless Cloudflare startup is enabled. This is
+best effort. Forced shutdown, an already closed UI, or an unavailable CLI can
+prevent the request. Minimizing or exiting the UI leaves the tunnel alone.
+
 ## Architecture
 
 - `src-tauri/src/providers/warp.rs`: concrete Tauri commands for status, connect,

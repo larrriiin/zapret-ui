@@ -1,4 +1,4 @@
-import { $, invoke } from '../lib/core.js';
+import { $, invoke, listen } from '../lib/core.js';
 import { showConfirm } from '../lib/dom.js';
 import { getCurrentLang, t } from '../lib/i18n.js';
 import { updateRestartBanner } from '../lib/restart.js';
@@ -177,6 +177,35 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
   let preferred = stored(PROVIDER_KEY);
   let lastConnected = stored(LAST_PROFILE_KEY);
   let current = 'warp';
+  let preferences = { startup: null, profile: null };
+  let savingPreferences = false, preferencesReady = false, preferenceError = '', startupError = '';
+  const startup = $('tunnel-start');
+  const clientName = client => client === 'wiresock' ? 'WireSock' : 'Cloudflare WARP';
+
+  async function savePreferences(changes) {
+    const next = { ...preferences, selected: preferred || current, ...changes };
+    savingPreferences = true;
+    preferenceError = '';
+    renderHome();
+    try {
+      await invoke('save_tunnel_preferences', { preferences: next });
+      preferences = next;
+      if ('startup' in changes || 'profile' in changes) startupError = '';
+    } catch (reason) {
+      preferenceError = errorKey(reason, 'warp_preferences_error');
+    } finally {
+      savingPreferences = false;
+      renderHome();
+    }
+  }
+
+  startup.addEventListener('click', () => {
+    const client = preferences.startup === current ? null : current;
+    void savePreferences({ startup: client, profile: client === 'wiresock' ? selected : null });
+  });
+  if (window.__TAURI__?.event?.listen) {
+    void listen('tunnel-startup-error', event => { startupError = event.payload; renderHome(); });
+  }
   let status = null;
   let version = null;
   let installing = false;
@@ -255,8 +284,22 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     $('wiresock-logo').hidden = !active;
     $('warp-native-panel').hidden = active;
     $('wiresock-panel').hidden = !active;
-    $('aux-provider-warp').disabled = Boolean(busy);
-    $('aux-provider-wiresock').disabled = warpBusy;
+    const pending = savingPreferences || (!preferencesReady && !preferenceError);
+    $('aux-provider-warp').disabled = pending || Boolean(busy);
+    $('aux-provider-wiresock').disabled = pending || warpBusy;
+    const enabled = preferences.startup === current;
+    startup.disabled = !preferencesReady || pending || Boolean(busy || warpBusy) || (active && !enabled && !selectedProfile());
+    startup.dataset.enabled = String(enabled);
+    startup.setAttribute('aria-checked', String(enabled));
+    const client = clientName(preferences.startup);
+    renderMessage('tunnel-start-note', preferences.startup && !enabled ? 'tunnel_start_other' : '', { client });
+    if (preferenceError || !preferences.startup) {
+      renderMessage('tunnel-start-error', preferenceError || startupError);
+    } else {
+      renderMessage('tunnel-start-error', startupError ? 'tunnel_start_failed' : '', {
+        client, reason: t(errorKey(startupError, preferences.startup === 'wiresock' ? 'wiresock_connect_failed' : 'warp_cli_error')),
+      });
+    }
     renderStatusReport();
     if (!active) {
       dropdown.close();
@@ -270,7 +313,7 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     const state = disconnecting ? 'disconnecting' : connecting ? 'connecting' : status.state || (status.error ? 'error' : 'detecting');
     $('warp-state').textContent = t(state === 'detecting' ? 'warp_detecting' : `warp_state_${state}`);
     $('warp-card').dataset.state = state;
-    const locked = Boolean(busy || warpBusy || disconnecting);
+    const locked = Boolean(pending || busy || warpBusy || disconnecting);
     const profile = selectedProfile();
     $('wiresock-connect-label').textContent = t(disconnecting ? 'warp_state_disconnecting'
       : connecting ? 'warp_cancel_connect'
@@ -298,7 +341,11 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     if (loadingStatus) return loadingStatus;
     loadingStatus = (async () => {
       try {
+        const oldProfile = status?.profile;
         status = await invoke('get_wiresock_status') || null;
+        if (!busy && status?.profile && status.profile !== oldProfile && profiles.some(item => item.name === status.profile)) {
+          selected = status.profile;
+        }
         version = status?.version ?? null;
         splitTunneling = status?.split_tunneling ?? null;
       }
@@ -319,7 +366,10 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
       try {
         const list = await invoke('list_wiresock_profiles');
         profiles = Array.isArray(list) ? list : [];
-        if (!selectedProfile()) selected = profiles.find(item => item.name === lastConnected)?.name || profiles[0]?.name || '';
+        if (!selectedProfile()) {
+          selected = [status.profile, preferences.profile, lastConnected].find(name => profiles.some(item => item.name === name))
+            || profiles[0]?.name || '';
+        }
         profileError = '';
       } catch { profileError = 'wiresock_profiles_failed'; }
     })();
@@ -468,7 +518,7 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     $(`aux-provider-${provider}`).addEventListener('click', () => {
       preferred = provider;
       store(PROVIDER_KEY, provider);
-      renderHome();
+      void savePreferences({ selected: provider });
       if (current === 'wiresock') void loadProfiles();
     });
   }
@@ -480,6 +530,9 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     if (reload) await loadProfiles();
     if (selectedProfile() && tunnelActive() && selected !== (status.profile || previous)) {
       await reconnect(selected);
+    }
+    if (preferences.startup === 'wiresock' && selectedProfile() && selected !== preferences.profile) {
+      await savePreferences({ profile: selected });
     }
   }
   profileSelect.addEventListener('change', () => {
@@ -530,6 +583,7 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
       if (!await showConfirm(message, t('wiresock_delete'))) return;
       try {
         await invoke('delete_wiresock_profile', { profile: name, fileSource: profile.file_source ?? null });
+        if (preferences.profile === name) await savePreferences({ startup: null, profile: null });
         if (lastConnected === name) { lastConnected = ''; store(LAST_PROFILE_KEY, ''); }
       } finally { await loadProfiles(); }
     }, 'wiresock_delete_failed');
@@ -588,15 +642,14 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     }
     finally { installing = false; renderHome(); }
   });
-  async function poll() {
+  async function poll(initial = false) {
     if (!busy && !installing) {
       const wasInstalled = status?.installed;
       await loadStatus();
-      if (current === 'wiresock' && wasInstalled !== status?.installed) await loadProfiles();
+      if (current === 'wiresock' && (initial || wasInstalled !== status?.installed)) await loadProfiles();
     }
     window.setTimeout(poll, 5000);
   }
-  void poll();
   return {
     render,
     installed: () => status?.installed === true,
@@ -606,8 +659,18 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
         if (result) await finishSetup(result, request);
       }, 'wiresock_setup_write');
     },
-    seedInstallation(installed) {
-      if (status === null && installed === true) status = { installed: true };
+    seedInstallation(detected) {
+      if (status === null && detected?.wiresock) status = { installed: true };
+      const saved = detected?.settings;
+      if (saved?.preferences) {
+        preferences = saved.preferences;
+        preferred = preferences.selected || preferred;
+      }
+      startupError = saved?.startup_error || startupError;
+      preferencesReady = detected != null;
+      if (!preferencesReady) preferenceError = 'warp_preferences_error';
+      renderHome();
+      void poll(true);
     },
   };
 }

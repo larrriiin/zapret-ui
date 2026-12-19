@@ -1,5 +1,7 @@
 # Application automations
 
+Cloudflare WARP and WireSock share one tunnel action per rule. Existing rules use Cloudflare WARP. With WireSock, Connect requires a named profile from the Home list. A missing profile causes an error without falling back to another profile. Disconnect only targets the selected client. Restore returns to the previous client and profile if the user has not changed the connection manually.
+
 The lightning icon opens application rules. Enable observation, add an `.exe`, select actions independently for Zapret and WARP, then save. Rules are stored in `application-rules.json` in the application's data directory. Observation is off by default.
 
 - Actions: leave connection unchanged, enable/connect, disable/disconnect; optionally select a Zapret strategy or WARP mode.

@@ -19,6 +19,7 @@ window.__TAURI__ = { core: { invoke: async (command, args) => {
     if (window.testFailSave) throw 'Save failed';
     config = structuredClone(args.config); window.testConfig = config; return;
   }
+  if (command === 'list_wiresock_profiles') return [{ name: 'Home VPN' }, { name: 'Work VPN' }];
   if (command === 'get_strategies') return ['general', 'general (ALT12)'];
   if (command === 'get_warp_status') return { modes: ['warp', 'proxy', 'doh', 'dot', 'warp+dot', 'warp+doh', 'tunnel_only'], sites: { domains: ['example.org', 'video.example'] }, applications: { paths: ['C:\\Apps\\Discord.exe', 'C:\\Apps\\Browser.exe'] } };
   if (command === 'choose_rule_application') return 'C:\\Games\\Example\\game.exe';

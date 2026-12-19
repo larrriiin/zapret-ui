@@ -43,6 +43,7 @@ mod status_files;
 mod strategy_test;
 mod telegram;
 mod traffic_monitor;
+mod tunnels;
 #[cfg(windows)]
 mod windows_processes;
 #[cfg(windows)]
@@ -4332,8 +4333,9 @@ fn finish_setup_window(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_tunnel_installations() -> serde_json::Value {
+fn get_tunnel_installations(settings: State<'_, tunnels::Store>) -> serde_json::Value {
     serde_json::json!({
+        "settings": &*settings.lock_unpoisoned(),
         "warp": providers::warp::discover().is_some(),
         "wiresock": providers::wiresock::is_installed(),
     })
@@ -4559,6 +4561,7 @@ pub fn run() {
         })
         .manage(automations::Store::default())
         .setup(|app| {
+            tunnels::initialize(app.handle());
             if let Err(error) = prepare_main_window(app.handle()) {
                 eprintln!("Cannot fit the main window to the monitor: {error}");
             }
@@ -4866,6 +4869,7 @@ pub fn run() {
             finish_setup_window,
             show_app_window,
             get_tunnel_installations,
+            tunnels::save_tunnel_preferences,
             fit_initial_window_height,
             get_strategies,
             remember_strategy_selection,

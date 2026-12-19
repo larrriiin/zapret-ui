@@ -530,7 +530,10 @@ export function initWarp() {
     if (typeof snapshot?.installed !== 'boolean' && typeof detected?.warp === 'boolean') {
       lastInstalled = detected.warp;
     }
-    wireSock.seedInstallation(detected?.wiresock);
+    wireSock.seedInstallation(detected);
     render();
-  }).catch(error => console.warn('Could not detect tunnel installations:', error));
+  }).catch(error => {
+    console.warn('Could not detect tunnel installations:', error);
+    wireSock.seedInstallation(null);
+  });
 }

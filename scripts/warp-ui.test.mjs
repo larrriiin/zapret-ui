@@ -15,7 +15,8 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
       server.middlewares.use(async (request, response, next) => {
         if (!request.url?.startsWith('/warp-preview.html')) return next();
         try {
-          const html = (await readFile(shell, 'utf8')).replace('src="/main.js"', `src="/@fs/${fixture}"`);
+          const entry = request.url.includes('startup-test') ? fixture.replace('warp-ui.js', 'tunnel-startup.js') : fixture;
+          const html = (await readFile(shell, 'utf8')).replace('src="/main.js"', `src="/@fs/${entry}"`);
           response.setHeader('Content-Type', 'text/html'); response.end(await server.transformIndexHtml(request.url, html));
         } catch (error) { next(error); }
       });
@@ -25,6 +26,23 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
   try {
     await server.listen();
     browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge', headless: true });
+    const startupPage = await browser.newPage({ viewport: { width: 900, height: 750 } });
+    await startupPage.goto(`http://127.0.0.1:${server.config.server.port}/warp-preview.html?startup-test`);
+    await startupPage.click('#aux-provider-wiresock');
+    await startupPage.locator('#wiresock-profile-label').filter({ hasText: 'Office' }).waitFor();
+    await startupPage.click('#tunnel-start');
+    await startupPage.evaluate(() => localStorage.clear());
+    await startupPage.reload();
+    await startupPage.locator('#wiresock-profile-label').filter({ hasText: 'Office' }).waitFor();
+    assert.equal(await startupPage.getAttribute('#aux-provider-wiresock', 'aria-pressed'), 'true');
+    assert.equal(await startupPage.getAttribute('#tunnel-start', 'aria-checked'), 'true');
+    await startupPage.click('#aux-provider-warp');
+    await startupPage.reload();
+    await startupPage.locator('#aux-provider-switch').waitFor();
+    assert.equal(await startupPage.getAttribute('#aux-provider-warp', 'aria-pressed'), 'true');
+    assert.equal(await startupPage.getAttribute('#tunnel-start', 'aria-checked'), 'false');
+    assert.match(await startupPage.textContent('#tunnel-start-note'), /WireSock/);
+    await startupPage.close();
     const variants = [
       { width: 1100, height: 850, lang: 'ru', theme: 'graphite' },
       { width: 900, height: 750, lang: 'en', theme: 'light' },
@@ -48,7 +66,11 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
         const original = window.__TAURI__.core.invoke;
         let profiles = 0;
         window.profileRevealed = false;
+        window.profilePreview = true;
         window.__TAURI__.core.invoke = async (command, args) => {
+          if (command === 'save_tunnel_preferences') { window.savedTunnel = args.preferences; return; }
+          if (command === 'get_wiresock_status' && window.profilePreview) return { installed: true, state: 'disconnected' };
+          if (command === 'list_wiresock_profiles' && window.profilePreview) return [{ name: 'Home VPN', imported: true }];
           if (command === 'reveal_warp_profile') {
             window.profileRevealed = true;
             return;
@@ -69,10 +91,14 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
           return `WARP-WireSock-${++profiles}.conf`;
         };
       });
-      const profileOpen = page.locator('#warp-profile-open');
+      assert.equal(await page.locator('#warp-profile-open').count(), 0);
+      await page.locator('aside nav a').first().click();
+      await page.locator('#aux-provider-wiresock').click();
+      const profileOpen = page.locator('#wiresock-add-profile');
+      const openGenerator = async () => { await profileOpen.click(); await page.click('#wiresock-create'); };
       const profileDialog = page.locator('#warp-profile-dialog');
       const profileSave = page.locator('#warp-profile-save');
-      await profileOpen.click();
+      await openGenerator();
       assert.equal(await profileDialog.isVisible(), true);
       assert.equal(await profileDialog.evaluate(element => element.scrollWidth > element.clientWidth), false);
       assert.equal(await profileSave.isDisabled(), true);
@@ -87,7 +113,7 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
       await page.locator('#warp-profile-reveal').click();
       assert.equal(await page.evaluate(() => window.profileRevealed), true);
       await page.locator('#warp-profile-close').click();
-      await profileOpen.click();
+      await openGenerator();
       assert.equal(await page.locator('#warp-profile-status').isVisible(), false);
       assert.equal(await profileSave.isVisible(), true);
       assert.equal(await profileSave.isDisabled(), true);
@@ -125,6 +151,9 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
       assert.equal(await profileDialog.isVisible(), false);
       assert.equal(await profileOpen.evaluate(element => element === document.activeElement), true);
 
+      await page.locator('#aux-provider-warp').click();
+      await page.evaluate(() => { window.profilePreview = false; });
+      await page.locator('#warp-open-settings').click();
       await page.locator('#warp-advanced').evaluate(element => { element.open = true; });
       await page.locator('#warp-protocol-trigger').scrollIntoViewIfNeeded();
       assert.equal(await page.locator('#warp-protocol').inputValue(), 'MASQUE');
@@ -294,7 +323,7 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
       }
       await page.locator('#warp-status-close').click();
 
-      assert.equal(await page.locator('#aux-provider-switch').isVisible(), false);
+      await page.locator('#aux-provider-switch').waitFor({ state: 'hidden', timeout: 8000 });
       await page.evaluate(() => {
         const original = window.__TAURI__.core.invoke;
         window.wire = { installed: false, state: 'disconnected', active: null, applied: 0, checks: 0, restarts: 0, restartPending: false, connections: 0, reconnections: 0,
@@ -432,6 +461,17 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
       assert.equal(await page.locator('#wiresock-setup').isVisible(), false);
       await page.locator('#wiresock-profile-label').filter({ hasText: 'Home VPN' }).waitFor();
       assert.equal(await page.locator('#wiresock-profile-options [role="menuitem"]').first().isVisible(), false);
+      const autoStart = page.locator('#tunnel-start');
+      await autoStart.click();
+      assert.deepEqual(await page.evaluate(() => window.savedTunnel), { selected: 'wiresock', startup: 'wiresock', profile: 'Home VPN' });
+      await page.click('#aux-provider-warp');
+      assert.equal(await autoStart.getAttribute('aria-checked'), 'false');
+      assert.equal(await page.evaluate(() => window.savedTunnel.startup), 'wiresock');
+      await autoStart.click();
+      assert.deepEqual(await page.evaluate(() => window.savedTunnel), { selected: 'warp', startup: 'warp', profile: null });
+      await autoStart.click();
+      await page.click('#aux-provider-wiresock');
+      assert.equal(await page.evaluate(() => window.savedTunnel.startup), null);
       async function alignedActions(connect, status) {
         for (const [left, right] of [['#connect-btn', connect], ['#check-status-btn', status]]) {
           const a = await page.locator(left).boundingBox();

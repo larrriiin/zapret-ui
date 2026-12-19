@@ -14,7 +14,8 @@ import { createWarpDropdown } from './warp-mode.js';
 
 let config = null, status = {}, editing = null, busy = false, fetching = false;
 
-let strategies = [], modes = [];
+let strategies = [], modes = [], profiles = [], profilesFailed = false;
+const usesWireSock = () => $('auto-client').value === 'wiresock';
 
 let selectedIcon = 'apps', sorter, menu;
 
@@ -24,7 +25,7 @@ let selectedRoutes = { sites: new Set(), applications: new Set() };
 
 function renderProxyPicker() {
 
-  const visible = $('auto-mode').value === 'proxy';
+  const visible = !usesWireSock() && $('auto-mode').value === 'proxy';
 
   $('auto-proxy-picker').hidden = !visible;
 
@@ -66,11 +67,14 @@ async function loadEditorChoices(request = editorRequest) {
 
   loadingRoutes = true; renderProxyPicker();
 
-  const results = await Promise.allSettled([invoke('get_strategies'), invoke('get_warp_status')]);
+  const results = await Promise.allSettled([invoke('get_strategies'), invoke('get_warp_status'), invoke('list_wiresock_profiles')]);
 
   if (request !== editorRequest) return;
 
   loadingRoutes = false;
+  profilesFailed = results[2].status === 'rejected';
+  profiles = results[2].status === 'fulfilled' && Array.isArray(results[2].value)
+    ? results[2].value.map(profile => profile.name) : [];
 
   if (results[0].status === 'fulfilled') strategies = results[0].value;
 
@@ -122,11 +126,13 @@ async function saveOrder(order, id) {
 
 }
 
-const fields = ['zapret', 'strategy', 'warp', 'mode', 'close'];
+const fields = ['zapret', 'strategy', 'client', 'warp', 'mode', 'profile', 'close'];
 
 const dropdowns = Object.fromEntries(fields.map(name => [name, createWarpDropdown(`auto-${name}`)]));
 
-const errorText = error => String(error?.detail || error?.message || error).replace(/admin_required:\s*(service|traffic|tests|hosts|core|files|warp_apps)\b/g, () => t('elevation_background'));
+const errorText = error => String(error?.detail || error?.message || error)
+  .replace(/\bwiresock_[a-z_]+\b/g, key => t(key))
+  .replace(/admin_required:\s*(service|traffic|tests|hosts|core|files|warp_apps)\b/g, () => t('elevation_background'));
 
 function showError(error) {
   const modal = $('auto-editor').open;
@@ -164,11 +170,15 @@ function controls() {
 function renderOptions() {
 
   const keep = ['keep', t('auto_keep')];
+  const profileHint = loadingRoutes ? 'auto_loading' : profiles.length ? 'wiresock_profile_empty'
+    : profilesFailed ? 'wiresock_profiles_failed' : 'auto_profiles_empty';
 
   const options = {
 
     zapret: [keep, ['on', t('auto_on')], ['off', t('auto_off')]],
 
+    client: [['warp', 'Cloudflare WARP'], ['wiresock', 'WireSock']],
+    profile: [['', t(profileHint)], ...profiles.map(name => [name, name])],
     warp: [keep, ['on', t('auto_connect')], ['off', t('auto_disconnect')]],
 
     strategy: [keep, ...strategies.map(s => [s, s])],
@@ -181,7 +191,7 @@ function renderOptions() {
 
   for (const field of fields) {
 
-    const select = $(`auto-${field}`), value = select.value || (field === 'close' ? 'restore' : 'keep');
+    const select = $(`auto-${field}`), value = select.value || options[field][0][0];
 
     if (!options[field].some(([v]) => v === value)) options[field].push([value, value]);
 
@@ -189,10 +199,12 @@ function renderOptions() {
 
     select.value = value;
 
-    dropdowns[field].render(options[field], value, busy);
+    dropdowns[field].render(options[field], value, busy || (field === 'profile' && (loadingRoutes || !profiles.length)));
 
   }
 
+  $('auto-mode-field').hidden = usesWireSock();
+  $('auto-profile-field').hidden = !usesWireSock() || $('auto-warp').value !== 'on';
   renderProxyPicker();
 
 }
@@ -253,7 +265,7 @@ function render() {
       const label = document.createElement('span'); label.className = 'auto-rule-provider-name'; label.textContent = name;
       const value = document.createElement('span'); value.className = 'auto-rule-provider-value';
       const actionText = action === 'on' ? t(warp ? 'auto_connect' : 'auto_on') : action === 'off' ? t(warp ? 'auto_disconnect' : 'auto_off') : '';
-      const choiceText = warp && choice ? t(`warp_mode_${choice.replaceAll('+', '_')}`) : choice;
+      const choiceText = warp && rule.warp_client !== 'wiresock' && choice ? t(`warp_mode_${choice.replaceAll('+', '_')}`) : choice;
       value.textContent = [actionText, choiceText].filter(Boolean).join(' · ');
       provider.title = `${name}: ${value.textContent}`;
       if (warp && rule.warp_routes) {
@@ -264,7 +276,11 @@ function render() {
       content.prepend(label, value); provider.append(glyph, content); providers.append(provider);
     }
     addProvider('ZAPRET', 'tune', 'zapret-provider-icon', rule.zapret, rule.strategy, false);
-    addProvider('WARP', 'cloud', 'warp-cloud', rule.warp, rule.warp_mode, true);
+    if (rule.warp_client === 'wiresock') {
+      addProvider('WireSock', 'shield', 'text-secondary', rule.warp, rule.wiresock_profile, true);
+    } else {
+      addProvider('Cloudflare WARP', 'cloud', 'warp-cloud', rule.warp, rule.warp_mode, true);
+    }
     description.append(providers);
     const active = !!(config.enabled && rule.enabled && status.active?.includes(rule.id));
     card.classList.toggle('ui-panel-active', active);
@@ -365,6 +381,9 @@ async function openEditor(rule = null) {
   const request = ++editorRequest;
 
   editing = rule?.id || null;
+  profiles = [];
+  $('auto-client').replaceChildren(new Option('', rule?.warp_client || 'warp'));
+  $('auto-profile').replaceChildren(new Option('', rule?.wiresock_profile || ''));
 
   useSavedRoutes = !rule?.warp_routes;
 
@@ -467,7 +486,13 @@ export function initAutomations() {
 
     const choice = name => value(name) === 'keep' ? null : value(name);
 
-    const warpRoutes = value('mode') === 'proxy' && !useSavedRoutes ? { sites: [...selectedRoutes.sites], applications: [...selectedRoutes.applications] } : null;
+    const wire = usesWireSock();
+    const profile = wire && value('warp') === 'on' ? value('profile') : null;
+    if (profile !== null && (loadingRoutes || !profiles.includes(profile))) {
+      showError(t('auto_profile_required'));
+      return;
+    }
+    const warpRoutes = !wire && value('mode') === 'proxy' && !useSavedRoutes ? { sites: [...selectedRoutes.sites], applications: [...selectedRoutes.applications] } : null;
 
     if (warpRoutes && (loadingRoutes || !routeCatalog)) { showError(t('auto_proxy_load_error')); return; }
 
@@ -475,7 +500,7 @@ export function initAutomations() {
 
     if (warpRoutes && Object.keys(warpRoutes).some(k => warpRoutes[k].some(v => !routeCatalog[k].includes(v)))) { showError(t('auto_proxy_missing')); return; }
 
-    const rule = { id: editing || crypto.randomUUID(), name: value('name').trim(), icon: selectedIcon, path: value('path'), enabled: config.rules.find(r => r.id === editing)?.enabled ?? true, zapret: value('zapret'), strategy: choice('strategy'), warp: value('warp'), warp_mode: choice('mode'), warp_routes: warpRoutes, restore: value('close') === 'restore', close_off: value('close') === 'off' };
+    const rule = { id: editing || crypto.randomUUID(), name: value('name').trim(), icon: selectedIcon, path: value('path'), enabled: config.rules.find(r => r.id === editing)?.enabled ?? true, zapret: value('zapret'), strategy: choice('strategy'), warp: value('warp'), warp_client: value('client'), wiresock_profile: profile, warp_mode: wire ? null : choice('mode'), warp_routes: warpRoutes, restore: value('close') === 'restore', close_off: value('close') === 'off' };
 
     if (!rule.path || (!rule.strategy && !rule.warp_mode && rule.zapret === 'keep' && rule.warp === 'keep')) { showError(t('auto_required')); return; }
 

@@ -26,6 +26,9 @@ const MODES: &[&str] = &[
     "tunnel_only",
 ];
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+// Polling holds CLIENT during CLI calls. Session shutdown must not wait on it.
+#[cfg(windows)]
+static VERIFIED_CLI: Mutex<Option<(PathBuf, SystemTime)>> = Mutex::new(None);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WarpError {
@@ -306,6 +309,12 @@ fn supported_modes(help: &str) -> Vec<String> {
 impl Client {
     fn load(path: PathBuf) -> Result<Self> {
         verify_signature(&path)?;
+        #[cfg(windows)]
+        if let Ok(modified) = path.metadata().and_then(|m| m.modified()) {
+            if let Ok(mut verified) = VERIFIED_CLI.lock() {
+                *verified = Some((path.clone(), modified));
+            }
+        }
         let version = cli(&path, &["--version"])?;
         let help = cli(&path, &["--help"])?;
         if !help.contains("--json") {
@@ -500,7 +509,11 @@ async fn execute(action: Action) -> Result<WarpStatus> {
             | Action::Port(_)
     ) {
         let guard = super::wiresock::SWITCH.lock().await;
-        super::wiresock::prepare_warp_connection(matches!(&action, Action::Connect)).await?;
+        super::wiresock::prepare_warp_connection(matches!(
+            &action,
+            Action::Connect | Action::ApplicationConnection(_, true, _)
+        ))
+        .await?;
         Some(guard)
     } else {
         None
@@ -887,6 +900,43 @@ pub(super) async fn stop_for_wiresock() -> std::result::Result<(), &'static str>
 pub async fn get_warp_status() -> Result<WarpStatus> {
     execute(Action::Status).await
 }
+
+pub(crate) async fn connect_at_startup() -> std::result::Result<(), String> {
+    // Do not disconnect WireSock for a startup choice that is no longer installed.
+    if discover().is_none() {
+        return Err("warp_not_installed".into());
+    }
+    // At launch the tray or Home can be verifying the client under CLIENT.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match connect_warp().await {
+            Err(error) if error.code == "warp_busy" && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(error) => return Err(error.code),
+            Ok(status) => return status.error.map_or(Ok(()), |error| Err(error.code)),
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn disconnect_at_shutdown() {
+    // Reuse the already verified executable. Avoid slow discovery, routing and status
+    // calls while Windows is waiting for acknowledgement of WM_ENDSESSION.
+    let Ok(guard) = VERIFIED_CLI.try_lock() else {
+        return;
+    };
+    let Some((path, modified)) = guard.as_ref() else {
+        return;
+    };
+    if path.metadata().and_then(|m| m.modified()).ok().as_ref() != Some(modified) {
+        return;
+    }
+    let mut cmd = Command::new(path);
+    cmd.arg("disconnect");
+    let _ = run(cmd, Duration::from_secs(2));
+}
+
 #[tauri::command]
 pub async fn connect_warp() -> Result<WarpStatus> {
     execute(Action::Connect).await
