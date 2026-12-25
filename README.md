@@ -288,6 +288,7 @@ scripts/                     проверка версий и служебные
 
 ### Как помочь проекту
 
+- [Руководство для участников](CONTRIBUTING.md) · [Кодекс поведения](CODE_OF_CONDUCT.md) · [Политика безопасности](SECURITY.md) · [Доступность](ACCESSIBILITY.md).
 - Описывайте воспроизводимые ошибки в [Issues](https://github.com/larrriiin/zapret-ui/issues).
 - Указывайте версию ZAPRET UI, версию ядра, Windows, режим запуска и выбранную стратегию.
 - Не публикуйте приватные домены, IP-адреса, журналы с персональными данными и другие секреты.
@@ -546,6 +547,8 @@ scripts/                     version checks and release helpers
 ```
 
 ### Contributing
+
+- [Contributing guidelines](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md) · [Accessibility](ACCESSIBILITY.md).
 
 WARP routing, automation, diagnostic checks, update notifications and the independent TG WS Proxy autostart preference are described in [the behavior and verification guide](docs/warp-and-update-notifications.md).
 
