@@ -110,9 +110,11 @@ jobs:
             await scanRelease({ github, context, core, apiKey: process.env.VIRUSTOTAL_API_KEY,
               releaseId: Number('${{ steps.release.outputs.release_id }}'), version: config.version });
       - name: Publish completed pre-release
-        shell: pwsh
+        uses: actions/github-script@v9
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release edit $env:RELEASE_TAG --draft=false --prerelease --latest=false
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to publish the completed release.' }
+          RELEASE_ID: ${{ steps.release.outputs.release_id }}
+        with:
+          script: |
+            const { publishDraft } = require('./scripts/resolve-release.cjs');
+            await publishDraft({ github, context, tag: process.env.RELEASE_TAG,
+              releaseId: Number(process.env.RELEASE_ID) });

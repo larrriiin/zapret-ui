@@ -1,3 +1,10 @@
+function assertBotDraft(release, tag) {
+  if (release.tag_name !== tag || !release.draft || !release.prerelease ||
+      release.author?.login !== 'github-actions[bot]') {
+    throw new Error('Refusing to overwrite an existing release for ' + tag);
+  }
+}
+
 module.exports = async function resolveRelease({ github, context, tag, version }) {
   if (tag !== 'v' + version) throw new Error('Release tag must match the checked-out version.');
   const repos = github.rest.repos;
@@ -6,9 +13,7 @@ module.exports = async function resolveRelease({ github, context, tag, version }
   for await (const page of github.paginate.iterator(repos.listReleases, { ...repo, per_page: 100 })) {
     const existing = page.data.find(r => r.tag_name === tag);
     if (!existing) continue;
-    if (!existing.draft || !existing.prerelease || existing.author.login !== 'github-actions[bot]') {
-      throw new Error('Refusing to overwrite an existing release for ' + tag);
-    }
+    assertBotDraft(existing, tag);
     return existing.id;
   }
 
@@ -31,4 +36,13 @@ module.exports = async function resolveRelease({ github, context, tag, version }
     draft: true, prerelease: true, make_latest: 'false',
   });
   return data.id;
+};
+
+// Use the same ID as the scan step. Tag lookup may not find an unpublished draft.
+module.exports.publishDraft = async function publishDraft({ github, context, tag, releaseId }) {
+  const target = { ...context.repo, release_id: releaseId };
+  const repos = github.rest.repos;
+  const { data: release } = await repos.getRelease(target);
+  assertBotDraft(release, tag);
+  await repos.updateRelease({ ...target, draft: false, prerelease: true, make_latest: 'false' });
 };

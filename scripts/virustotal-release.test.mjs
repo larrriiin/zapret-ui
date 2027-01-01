@@ -243,6 +243,6 @@ test('workflow requires secret, scans before publication, and never overwrites n
   assert.match(workflow, /workflow_dispatch:/);
   assert.doesNotMatch(workflow, /^\s*push:|release_tag:|releaseBody:/m);
   assert.match(workflow, /Check VirusTotal configuration[\s\S]*release-version\.cjs[\s\S]*Resolve target release/);
-  assert.match(workflow, /await scanRelease[\s\S]*--draft=false --prerelease --latest=false/);
-  assert.ok(!workflow.includes('--notes'));
+  assert.match(workflow, /await scanRelease[\s\S]*RELEASE_ID: \$\{\{ steps\.release\.outputs\.release_id \}\}[\s\S]*await publishDraft/);
+  assert.doesNotMatch(workflow, /gh release edit|--notes/);
 });

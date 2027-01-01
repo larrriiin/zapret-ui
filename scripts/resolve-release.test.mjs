@@ -88,3 +88,21 @@ test('reuse only the bot draft without editing notes or rebuilding a published r
   await assert.rejects(resolveRelease(options), /Refusing/);
   await assert.rejects(resolveRelease({ ...options, version: '27.1.2' }), /must match/);
 });
+
+test('publish the scanned draft by ID without tag lookup or replacing release notes', async () => {
+  const options = { ...fixture(), releaseId: 42 };
+  const target = { ...options.context.repo, release_id: 42 };
+  const draft = { tag_name: options.tag, draft: true, prerelease: true, author: { login: 'github-actions[bot]' } };
+  const edits = [];
+  options.github.rest.repos.getRelease = async params => {
+    assert.deepEqual(params, target);
+    return { data: draft };
+  };
+  options.github.rest.repos.updateRelease = async params => edits.push(params);
+  await resolveRelease.publishDraft(options);
+  assert.deepEqual(edits, [{ ...target, draft: false, prerelease: true, make_latest: 'false' }]);
+  await assert.rejects(resolveRelease.publishDraft({ ...options, tag: 'v27.1.2' }), /Refusing/);
+  draft.draft = false;
+  await assert.rejects(resolveRelease.publishDraft(options), /Refusing/);
+  assert.equal(edits.length, 1);
+});
