@@ -5889,7 +5889,7 @@ dependencies = [
 
 [[package]]
 name = "zapret-ui"
-version = "26.12.4"
+version = "27.1.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
