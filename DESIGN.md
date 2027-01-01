@@ -46,6 +46,10 @@ Shared rules live in Tailwind's `components` layer so layout and state utilities
 
 Connection actions use `ui-button-connect` / `ui-button-status` in addition to the base button. They retain their prominent size and runtime state. The window titlebar, navigation rail, theme previews, charts, diagnostics reports, and onboarding window composition have distinct roles; share primitives inside them without forcing their layouts to match.
 
+Home uses `updateConnectionMotion(card, button, state)` from `src/lib/connection-motion.js`. The two `ui-connection-frame` paths close only on confirmation. During disconnect the active border gives way to the animated paths, which retain the bottom 13% of the perimeter until the stop is confirmed. The button keeps its size, shape, accessible label and cancel action while an aria-hidden `ui-connection-indicator` replaces its visible contents. Respect reduced motion.
+
+Home uses `ui-button ui-button-quiet` for the subtle outline on secondary connection actions. Both tunnel panels instantiate `#tunnel-actions` in `<div class="warp-secondary-actions" data-provider="warp"></div>` (or `wiresock`).
+
 For the Cloudflare and WireSock status-check buttons, also use `ui-button-status-check` with a direct `query_stats` Material Symbol. Its 18px icon and hover motion stay identical when the provider changes.
 
 Do not override shared height, radius, font or padding just because a control lives in WARP or Telegram. Add a named reusable variant if an actual density or semantic difference is necessary. Preserve IDs and behavior hooks when replacing visual classes.

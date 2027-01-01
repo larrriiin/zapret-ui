@@ -1,3 +1,4 @@
+import { schedulePoll, windowHidden } from '../lib/polling.js';
 import { $, invoke } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
 import { showSection } from './navigation.js';
@@ -7,7 +8,8 @@ const monitor = {
   busy: false,
   mode: 'all',
   snapshot: null,
-  timer: null,
+  generation: 0,
+  polling: false,
   history: [],
   focus: null,
   tab: 'connections',
@@ -45,11 +47,16 @@ function classificationBadges(connection) {
 
 const TRAFFIC_COUNTERS = ['download_bps', 'upload_bps', 'download_bytes', 'upload_bytes', 'zapret_download_bps', 'zapret_upload_bps', 'zapret_download_bytes', 'zapret_upload_bytes'];
 
+function connectionKey(connection) {
+  const name = connection.process_name || '';
+  return JSON.stringify([name.toLowerCase(), name ? null : connection.pid, connection.remote_address]);
+}
+
 export function groupTrafficConnections(connections) {
   const groups = new Map();
   for (const connection of connections) {
     const processName = connection.process_name || '';
-    const key = JSON.stringify([processName.toLowerCase(), processName ? null : connection.pid, connection.remote_address]);
+    const key = connectionKey(connection);
     let group = groups.get(key);
     if (!group) {
       group = { process_name: processName, remote_address: connection.remote_address, connections: [], pids: new Set(), ports: new Set(), protocols: new Set(), hostnames: new Set(), states: new Set() };
@@ -222,6 +229,53 @@ function setStatus(snapshot) {
   if (toggle) toggle.disabled = monitor.busy;
 }
 
+const rowCaches = new WeakMap();
+
+// Keep unchanged rows in place, including the keyboard target and scroll position.
+function updateRows(list, items, keyOf, markup) {
+  const previous = rowCaches.get(list) || new Map();
+  const next = new Map();
+  const occurrences = new Map();
+  const template = document.createElement('template');
+  const top = list.scrollTop;
+  const active = document.activeElement;
+  let focus;
+  let cursor = list.firstElementChild;
+  for (const item of items) {
+    // Several identical events can arrive in the same millisecond.
+    const base = keyOf(item);
+    const index = occurrences.get(base) || 0;
+    occurrences.set(base, index + 1);
+    const key = base + ':' + index;
+    const html = markup(item);
+    let entry = previous.get(key);
+    if (!entry || entry.html !== html) {
+      template.innerHTML = html;
+      const row = template.content.firstElementChild;
+      if (entry?.row.contains(active)) {
+        focus = row.querySelector('[data-focus-type="' + active.dataset.focusType + '"]');
+      }
+      if (entry) {
+        if (cursor === entry.row) cursor = row;
+        entry.row.replaceWith(row);
+      }
+      entry = { row, html };
+    }
+    next.set(key, entry);
+    if (entry.row === cursor) cursor = cursor.nextElementSibling;
+    else list.insertBefore(entry.row, cursor);
+  }
+  while (cursor) {
+    const stale = cursor;
+    cursor = cursor.nextElementSibling;
+    stale.remove();
+  }
+  rowCaches.set(list, next);
+  if (!focus && list.contains(active) && document.activeElement !== active) focus = active;
+  focus?.focus({ preventScroll: true });
+  if (list.scrollTop !== top) list.scrollTop = top;
+}
+
 function renderConnections() {
   const list = $('traffic-connections-list');
   const empty = $('traffic-connections-empty');
@@ -230,7 +284,7 @@ function renderConnections() {
   $('traffic-connection-count').textContent = String(connections.length);
   empty.classList.toggle('hidden', connections.length > 0);
 
-  list.innerHTML = groupTrafficConnections(connections).map((connection) => {
+  updateRows(list, groupTrafficConnections(connections), group => connectionKey(group.connections[0]), connection => {
     const downloadBps = monitor.mode === 'zapret' ? connection.zapret_download_bps : connection.download_bps;
     const uploadBps = monitor.mode === 'zapret' ? connection.zapret_upload_bps : connection.upload_bps;
     const downloadBytes = monitor.mode === 'zapret' ? connection.zapret_download_bytes : connection.download_bytes;
@@ -254,7 +308,7 @@ function renderConnections() {
       <span class="text-right font-mono text-primary">${formatBytes(uploadBps, '/s')}</span>
       <span class="text-right font-mono text-on-surface-variant/55">${formatBytes(downloadBytes + uploadBytes)}</span>
     </div>`;
-  }).join('');
+  });
 }
 
 function filteredEvents() {
@@ -284,7 +338,8 @@ function renderLog() {
     observed: 'traffic_event_observed',
     classified: 'traffic_event_classified',
   };
-  list.innerHTML = events.map((event) => {
+  updateRows(list, events, event => JSON.stringify([event.timestamp_ms, event.pid, event.remote_address,
+    event.remote_port, event.protocol, event.event_type]), event => {
     const endpoint = event.remote_address.includes(':')
       ? `[${event.remote_address}]:${event.remote_port}`
       : `${event.remote_address}:${event.remote_port}`;
@@ -298,7 +353,7 @@ function renderLog() {
       <button type="button" data-focus-type="ip" data-focus-value="${escapeHtml(event.remote_address)}" data-focus-label="${escapeHtml(event.remote_address)}" class="text-left truncate font-mono text-on-surface-variant/70 hover:text-tertiary" title="${escapeHtml(endpoint)}">${escapeHtml(endpoint)}</button>
       <span class="flex items-center gap-1.5 ${resultClass}"><span class="material-symbols-outlined text-sm">${icon}</span>${escapeHtml(t(eventLabels[event.event_type] || 'traffic_event_observed'))}</span>
     </div>`;
-  }).join('');
+  });
 }
 
 function renderFocus() {
@@ -344,16 +399,23 @@ function renderMetrics() {
   $('traffic-candidate-note').textContent = t(monitor.mode === 'zapret' ? 'traffic_candidates_note' : 'traffic_all_note');
 }
 
+function visible() {
+  return !windowHidden() && !$('section-traffic')?.classList.contains('hidden');
+}
+
 function drawChart() {
+  if (!visible()) return;
   const canvas = $('traffic-chart');
   if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
   const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.round(rect.width * ratio);
-  canvas.height = Math.round(rect.height * ratio);
+  const pixelWidth = Math.round(rect.width * ratio);
+  const pixelHeight = Math.round(rect.height * ratio);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   const ctx = canvas.getContext('2d');
-  ctx.scale(ratio, ratio);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   const width = rect.width;
   const height = rect.height;
   ctx.clearRect(0, 0, width, height);
@@ -402,12 +464,21 @@ function drawChart() {
 }
 
 
+function renderList() {
+  if (!visible()) return;
+  if (monitor.tab === 'connections') renderConnections();
+  else {
+    $('traffic-connection-count').textContent = String(filteredConnections().length);
+    renderLog();
+  }
+}
+
 function render() {
+  if (!visible()) return;
   $('traffic-limits-notice')?.classList.toggle('hidden', !monitor.snapshot?.details_limited);
   setStatus(monitor.snapshot);
   renderMetrics();
-  renderConnections();
-  renderLog();
+  renderList();
   renderFocus();
   setTab(monitor.tab);
   drawChart();
@@ -421,20 +492,27 @@ function addHistoryPoint() {
 }
 
 async function pollSnapshot() {
-  if (!monitor.running || monitor.busy) return;
+  if (!monitor.running || monitor.busy || monitor.polling) return;
+  const generation = monitor.generation;
+  monitor.polling = true;
   try {
     const snapshot = await invoke('get_traffic_snapshot');
+    if (generation !== monitor.generation) return;
     monitor.snapshot = snapshot;
     monitor.running = Boolean(snapshot.running);
     addHistoryPoint();
   } catch (error) {
+    if (generation !== monitor.generation) return;
     monitor.snapshot = { ...(monitor.snapshot || {}), error: String(error) };
+  } finally {
+    monitor.polling = false;
   }
   render();
 }
 
 async function toggleMonitor() {
   if (monitor.busy) return;
+  monitor.generation++;
   monitor.busy = true;
   render();
   try {
@@ -481,18 +559,15 @@ export function initTrafficMonitor() {
   document.addEventListener('zapret:theme-changed', drawChart);
   $('traffic-toggle-btn')?.addEventListener('click', toggleMonitor);
   document.querySelectorAll('.traffic-mode-btn').forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
-  $('traffic-search')?.addEventListener('input', () => {
-    renderConnections();
-    renderLog();
-  });
+  $('traffic-search')?.addEventListener('input', renderList);
   $('traffic-hide-system')?.addEventListener('change', (event) => {
     monitor.hideSystem = event.target.checked;
     render();
   });
   $('traffic-hide-local')?.addEventListener('change', event => { monitor.hideLocal = event.target.checked; render(); });
   $('traffic-focus-clear')?.addEventListener('click', clearFocus);
-  $('traffic-tab-connections')?.addEventListener('click', () => setTab('connections'));
-  $('traffic-tab-log')?.addEventListener('click', () => setTab('log'));
+  $('traffic-tab-connections')?.addEventListener('click', () => { setTab('connections'); renderList(); });
+  $('traffic-tab-log')?.addEventListener('click', () => { setTab('log'); renderList(); });
   const focusHandler = (event) => {
     const button = event.target.closest('[data-focus-type]');
     if (!button) return;
@@ -502,8 +577,11 @@ export function initTrafficMonitor() {
   $('traffic-log-list')?.addEventListener('click', focusHandler);
   window.addEventListener('resize', drawChart);
 
-  monitor.timer = window.setInterval(() => {
-    if (document.visibilityState === 'visible') pollSnapshot();
-  }, 1000);
+  // Navigation reveals the section after its transition, not at section-changed.
+  new MutationObserver(render).observe($('section-traffic'), { attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('visibilitychange', render);
+  document.addEventListener('zapret:window-visibility', render);
+  // Native capture continues in the tray. Resume UI sampling on restore.
+  schedulePoll(pollSnapshot, 1000, { immediate: false });
   setMode(monitor.mode);
 }

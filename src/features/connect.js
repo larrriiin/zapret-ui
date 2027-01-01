@@ -5,12 +5,14 @@ import { beginRestart, endRestart, updateRestartBanner } from '../lib/restart.js
 import { showAlert } from '../lib/dom.js';
 import { getStrategyValue } from './strategies.js';
 import { pollStatus } from './status.js';
+import { updateConnectionMotion } from '../lib/connection-motion.js';
 
 export async function handleConnectClick(event) {
   if (state.connectionInProgress || state.restartInProgress) return;
   state.connectionInProgress = true;
   const btn = event.currentTarget;
   const action = btn.dataset.action;
+  const card = btn.closest('.has-warp > .zapret-connection, #section-home > section:not(.has-warp)');
   const mode = btn.dataset.mode || 'service';
 
   const mainBtn = $('connect-btn');
@@ -25,6 +27,7 @@ export async function handleConnectClick(event) {
     if (action === 'start') {
       const strategy = getStrategyValue();
       if (!strategy) return;
+      updateConnectionMotion(card, mainBtn, 'connecting');
       if (hero) {
         hero.textContent = mode === 'service' ? t('starting_service') : t('starting_temp');
         hero.className = 'text-secondary';
@@ -32,24 +35,25 @@ export async function handleConnectClick(event) {
       await invoke('start_zapret', { strategy, mode });
       if (hero) hero.textContent = t('service_started');
     } else {
+      updateConnectionMotion(card, mainBtn, 'disconnecting');
       if (hero) hero.textContent = t('stopping');
       await invoke('stop_zapret');
       if (hero) hero.textContent = t('disconnected');
     }
-    await pollStatus();
   } catch (err) {
+    updateConnectionMotion(card, mainBtn, 'error');
     console.error('Ошибка действия:', err);
     const hero = $('hero-status');
     if (hero) {
       hero.textContent = `${t('error')}: ${err}`;
       hero.className = 'text-error-dim text-2xl';
     }
-    setTimeout(pollStatus, 3000);
   } finally {
     state.connectionInProgress = false;
+    await pollStatus();
+    updateConnectionMotion(card, mainBtn, mainBtn?.dataset.action === 'stop' ? 'connected' : 'disconnected');
     if (mainBtn) mainBtn.disabled = false;
     if (tempBtn && mainBtn?.dataset.action === 'start') tempBtn.disabled = false;
-    await pollStatus();
   }
 }
 

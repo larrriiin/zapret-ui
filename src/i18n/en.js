@@ -766,6 +766,8 @@ export default {
     "game_tcp_ports": "TCP ports",
     "game_udp_ports": "UDP ports",
     "game_ports_invalid": "Enter ports from 1 to 65535, separated with commas or ranges.",
+    "game_filter_save_failed": "Could not save Game Filter. Check access to the core files and try again.",
+    "ipset_save_failed": "Could not save the IPSet mode. Check access to the lists and try again.",
     "game_ports_save_failed": "Could not save Game Filter ports.",
     "youtube_ws_description": "Adjusts how YouTube videos load. An active Zapret connection restarts when you change the mode.",
     "youtube_ws_disabled": "Off",

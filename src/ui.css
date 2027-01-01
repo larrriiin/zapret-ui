@@ -1,6 +1,56 @@
 /* Honor hidden attributes even on controls with an authored display value. */
 [hidden] { display: none !important; }
 
+.ui-connection-frame {
+  position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px);
+  pointer-events: none; overflow: visible; fill: none; stroke: var(--color-secondary);
+  stroke-width: 2; stroke-linecap: round; stroke-dasharray: 100;
+}
+.ui-connection-frame path { animation: connection-trace 600ms cubic-bezier(.36,0,.24,1) both; }
+.ui-connection-frame path + path { transform-origin: center; transform: scaleX(-1); }
+.ui-connection-frame[data-direction="disconnecting"] path { animation: connection-retract 400ms ease-in-out both; }
+.ui-connection-frame.is-complete[data-direction="connecting"] path { animation: connection-close 160ms ease-out both; }
+.ui-connection-frame.is-complete[data-direction="disconnecting"] path { animation: connection-release 160ms ease-out both; }
+.ui-connection-frame.is-complete[data-direction="disconnecting"] { animation-duration: 310ms; }
+.ui-connection-frame.is-complete { animation: connection-settle 530ms ease-out both; }
+@keyframes connection-trace { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 13; } }
+@keyframes connection-retract { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 87; } }
+@keyframes connection-release { from { stroke-dashoffset: 87; } to { stroke-dashoffset: 100; } }
+@keyframes connection-close { from { stroke-dashoffset: 13; } to { stroke-dashoffset: 0; } }
+@keyframes connection-settle { 0%, 40% { opacity: 1; } 100% { opacity: 0; } }
+
+/* The real button stays focusable and handles cancellation throughout. */
+.connection-actions .ui-connecting { position: relative; opacity: 1; }
+.connection-actions .ui-connecting > :not(.ui-connection-indicator) { opacity: 0; white-space: nowrap; pointer-events: none; }
+.ui-connection-indicator {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  gap: 10px; pointer-events: none; animation: connection-reveal 220ms ease-out both;
+}
+.ui-connection-indicator::before {
+  content: ''; width: 19px; height: 19px; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor; border-right-color: currentColor;
+  animation: connection-spin .8s linear infinite;
+}
+.connection-actions :is(.ui-connected, .ui-disconnected) > :not(.ui-connection-indicator) {
+  animation: connection-reveal 140ms 390ms ease-out both;
+}
+.connection-actions .ui-disconnected > :not(.ui-connection-indicator) { animation-delay: 170ms; }
+.ui-disconnected .ui-connection-indicator { animation: connection-hide 140ms both; }
+.ui-connected .ui-connection-indicator { animation: connection-hide 140ms 320ms both; }
+.ui-connected .ui-connection-indicator::before {
+  width: 11px; height: 20px; border: solid currentColor; border-width: 0 3px 3px 0; border-radius: 1px;
+  animation: connection-check 360ms ease-out both;
+}
+@keyframes connection-spin { to { transform: rotate(1turn); } }
+@keyframes connection-reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes connection-hide { from { opacity: 1; } to { opacity: 0; } }
+@keyframes connection-check {
+  0% { opacity: 0; transform: translateY(-2px) rotate(45deg) scale(.5); }
+  45% { opacity: 1; transform: translateY(-2px) rotate(45deg) scale(1.2); }
+  100% { opacity: 1; transform: translateY(-2px) rotate(45deg); }
+}
+
 /* Match the status-query glyph across providers; override the unlayered
    Material Symbols default size, without resizing icons in other controls. */
 .ui-button-status-check > .material-symbols-outlined {
@@ -13,6 +63,9 @@
   .ui-button-status-check > .material-symbols-outlined,
   .ui-button-status-check:hover:not(:disabled) > .material-symbols-outlined { transition: none; transform: none; }
 }
+
+.ui-button.ui-button-quiet { background: transparent; border: 1px solid color-mix(in srgb, var(--color-outline-variant) 20%, transparent); color: var(--color-secondary); transition: background-color .2s, border-color .2s; }
+.ui-button.ui-button-quiet:hover:not(:disabled) { background: var(--color-surface-container-highest); border-color: color-mix(in srgb, var(--color-secondary) 50%, transparent); }
 
 @layer components {
 /* Reusable controls. Feature styles own composition, never a second visual skin. */

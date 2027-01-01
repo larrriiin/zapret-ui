@@ -131,7 +131,8 @@ button:disabled { cursor: not-allowed; }
   border-radius: 22px;
   background: color-mix(in srgb, var(--color-surface-container-high) 35%, transparent);
 }
-.has-warp > .zapret-connection:has(#status-lamp-divider.is-on), .connection-card[data-state="connected"] {
+.has-warp > .zapret-connection:has(#status-lamp-divider.is-on):not(:has(> .ui-connection-frame[data-direction="disconnecting"])),
+.connection-card[data-state="connected"] {
   border-color: var(--color-secondary);
 }
 .warp-card-initializing {
@@ -150,7 +151,7 @@ button:disabled { cursor: not-allowed; }
 .provider-heading h3 { font-size: 18px; line-height: 1.25; font-weight: 800; }
 .provider-heading p { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--color-on-surface-variant); margin-top: 4px; }
 .provider-heading > .material-symbols-outlined { font-size: 32px; }
-.warp-cloud { color: #f78d3c; }
+.warp-cloud { color: var(--color-primary); }
 .zapret-provider-icon { color: var(--color-secondary); }
 .provider-badge, .has-warp .provider-heading > h2 {
   grid-column: 2;
@@ -168,9 +169,9 @@ button:disabled { cursor: not-allowed; }
   color: var(--color-on-surface-variant);
 }
 /* Keep the Home connection headers on one compact row; Telegram retains its layout. */
-.has-warp .provider-heading { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; margin-bottom: 20px; }
+.has-warp .provider-heading { grid-template-columns: 28px max-content minmax(0, 1fr); gap: 8px; margin-bottom: 20px; }
 .has-warp .provider-heading > .material-symbols-outlined { font-size: 28px; }
-.has-warp .provider-heading > :is(.provider-badge, h2) { grid-column: 3; margin: 0; justify-self: end; max-width: 132px; text-align: center; overflow-wrap: anywhere; }
+.has-warp .provider-heading > :is(.provider-badge, h2) { grid-column: 3; margin: 0; justify-self: end; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 .has-warp .provider-title-row { min-width: 0; gap: 2px; }
 .has-warp .provider-title-row > .ui-icon-button { flex-shrink: 0; }
 .tunnel-provider-tabs { margin-bottom: 16px; }
@@ -182,15 +183,15 @@ button:disabled { cursor: not-allowed; }
 .ui-button-connect { margin-top: 12px; min-height: 56px; border: 2px solid var(--color-primary); border-radius: 16px; text-transform: uppercase; letter-spacing: .08em; }
 .ui-button-status { margin-top: 8px; min-height: 34px; color: var(--color-secondary); text-transform: uppercase; letter-spacing: .12em; font-size: 10px; border-color: color-mix(in srgb, var(--color-outline-variant) 50%, transparent); }
 .warp-secondary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
-.warp-secondary-actions:has(#warp-open-settings[hidden]) { grid-template-columns: 1fr; }
+.warp-secondary-actions:has(button[hidden]) { grid-template-columns: 1fr; }
 .warp-secondary-actions .ui-button-status { width: 100%; margin-top: 0; }
 .wiresock-profile-controls { grid-template-columns: minmax(0, 1fr) auto; }
 .wiresock-profile-controls .ui-button-status { margin-top: 0; }
-.has-warp .connection-actions { display: grid; gap: 8px; margin-top: auto; padding-top: 12px; }
+.has-warp .connection-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: auto; padding-top: 12px; }
 .connection-actions > :is(.ui-button, .warp-secondary-actions) { margin-top: 0; }
 @media (min-width: 741px) {
-  .has-warp:has(#connect-temp-btn:not(:disabled, .hidden), #restart-zapret-btn:not([hidden])) .connection-actions { grid-template-rows: 56px 44px 40px; }
-  .has-warp:has(#connect-temp-btn:not(:disabled, .hidden), #restart-zapret-btn:not([hidden])) .connection-actions > :last-child { grid-row: 3; }
+  .has-warp:has(#connect-temp-btn:not(:disabled, .hidden), .zapret-connection .ui-connecting, #restart-zapret-btn:not([hidden])) .connection-actions { grid-template-rows: 56px 44px 40px; }
+  .has-warp:has(#connect-temp-btn:not(:disabled, .hidden), .zapret-connection .ui-connecting, #restart-zapret-btn:not([hidden])) .connection-actions > :last-child { grid-row: 3; }
 }
 :is(#connect-btn, .connection-card .ui-button-connect, #telegram-toggle) { border: 2px solid var(--color-primary); background: transparent; color: var(--color-primary); transition: background-color .2s, color .2s, border-color .2s; }
 :is(#connect-btn, #telegram-toggle) > span { color: inherit; }
@@ -199,8 +200,6 @@ button:disabled { cursor: not-allowed; }
 :is(#connect-btn, .connection-card .ui-button-connect, #telegram-toggle)[data-action="stop"]:hover:not(:disabled) { background: var(--color-primary); }
 :is(#connect-btn-icon, #warp-connect > .material-symbols-outlined, #telegram-toggle-icon) { transition: transform .2s ease; }
 :is(#connect-btn, #telegram-toggle):hover:not(:disabled) :is(#connect-btn-icon, #telegram-toggle-icon), #warp-connect:hover:not(:disabled) > .material-symbols-outlined { transform: rotate(12deg); }
-:is(#check-status-btn, #warp-refresh, #warp-open-settings) { background: transparent; border: 1px solid color-mix(in srgb, var(--color-outline-variant) 20%, transparent); color: var(--color-secondary); transition: background-color .2s, border-color .2s; }
-:is(#check-status-btn, #warp-refresh, #warp-open-settings):hover:not(:disabled) { background: var(--color-surface-container-highest); border-color: color-mix(in srgb, var(--color-secondary) 50%, transparent); }
 #check-status-btn-icon { transition: transform .2s ease; }
 #check-status-btn:hover:not(:disabled) #check-status-btn-icon { transform: translateY(-1px); }
 @media (prefers-reduced-motion: reduce) {

@@ -1,3 +1,4 @@
+import { snapshotReader } from '../lib/polling.js';
 import { $, invoke } from '../lib/core.js';
 import { t } from '../lib/i18n.js';
 import { setStrategyValue, setPollStatus as setStrategyPollStatus } from './strategies.js';
@@ -81,14 +82,10 @@ export function updateStatusUI(status) {
   }
 }
 
-export async function pollStatus() {
-  try {
-    const status = await invoke('get_zapret_status');
-    updateStatusUI(status);
-  } catch (err) {
-    console.error('Ошибка опроса статуса:', err);
-  }
-}
+export const pollStatus = snapshotReader(
+  () => invoke('get_zapret_status'), updateStatusUI,
+  () => !state.connectionInProgress && !state.restartInProgress,
+);
 
 setPollStatus(pollStatus);
 setStrategyPollStatus(pollStatus);

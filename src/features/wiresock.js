@@ -1,3 +1,4 @@
+import { schedulePoll } from '../lib/polling.js';
 import { preferences } from '../lib/preferences.js';
 import { $, invoke, listen } from '../lib/core.js';
 import { showConfirm } from '../lib/dom.js';
@@ -345,8 +346,10 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
     renderMessage('wiresock-settings-error', error || status.error || profileError);
   }
 
-  async function loadStatus() {
+  let reschedulePoll;
+  async function loadStatus(periodic = false) {
     if (loadingStatus) return loadingStatus;
+    const previous = status;
     loadingStatus = (async () => {
       try {
         const oldProfile = status?.profile;
@@ -364,7 +367,11 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
       }
       if (status?.state === 'disconnected' && error === 'wiresock_disconnect_failed') error = '';
     })();
-    try { await loadingStatus; } finally { loadingStatus = null; renderHome(); }
+    try { await loadingStatus; } finally {
+      loadingStatus = null;
+      if (!periodic) reschedulePoll?.();
+      if (!periodic || JSON.stringify(previous) !== JSON.stringify(status)) renderHome();
+    }
   }
 
   async function loadProfiles() {
@@ -654,10 +661,9 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
   async function poll(initial = false) {
     if (!busy && !installing) {
       const wasInstalled = status?.installed;
-      await loadStatus();
+      await loadStatus(!initial);
       if (current === 'wiresock' && (initial || wasInstalled !== status?.installed)) await loadProfiles();
     }
-    window.setTimeout(poll, 5000);
   }
   return {
     render,
@@ -679,7 +685,9 @@ export function initWireSock(renderHome, openProfile, ruleOptions) {
       preferencesReady = detected != null;
       if (!preferencesReady) preferenceError = 'warp_preferences_error';
       renderHome();
-      void poll(true);
+      void poll(true).finally(() => {
+        reschedulePoll = schedulePoll(poll, () => status?.installed === false ? 30000 : 5000, { immediate: false });
+      });
     },
   };
 }

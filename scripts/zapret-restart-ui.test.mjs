@@ -98,6 +98,27 @@ test('Zapret restart keeps the running mode, handles failures, and fits the home
       assert.equal(await page.locator('#confirm-modal').isVisible(), false);
       await page.locator('#elevation-cancel').click();
       assert.equal(await restart.isEnabled(), true);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.evaluate(() => { window.restartTest.expectStop = true; });
+      const card = page.locator('.zapret-connection');
+      const border = () => card.evaluate(el => getComputedStyle(el).borderTopColor);
+      const connectedBorder = await border();
+      await stop.click();
+      const frame = card.locator('.ui-connection-frame');
+      await frame.waitFor();
+      const offsets = await frame.locator('path').evaluateAll(async paths => {
+        await Promise.all(paths.flatMap(path => path.getAnimations().map(a => a.finished)));
+        return paths.map(path => parseFloat(getComputedStyle(path).strokeDashoffset));
+      });
+      assert.deepEqual(offsets, [87, 87]);
+      const pendingBorder = await border();
+      assert.notEqual(pendingBorder, connectedBorder);
+      await page.evaluate(() => {
+        window.restartTest.status = { running: false, strategy: null, mode: null };
+        window.restartTest.finish();
+      });
+      await frame.waitFor({ state: 'detached' });
+      assert.equal(await border(), pendingBorder);
       await page.close();
     }
   } finally {

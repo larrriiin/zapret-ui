@@ -1,3 +1,4 @@
+import { schedulePoll } from '../lib/polling.js';
 import { preferences } from '../lib/preferences.js';
 import { $, invoke } from '../lib/core.js';
 import { t, onLangChange, translateDOM } from '../lib/i18n.js';
@@ -12,6 +13,7 @@ import { routingState, needsProxyConfirmation, orderedWarpModes } from './warp-s
 import { adminReason } from '../lib/privilege-errors.js';
 import { initWarpProfile } from './warp-profile.js';
 import { initWireSock } from './wiresock.js';
+import { updateConnectionMotion } from '../lib/connection-motion.js';
 import { initSiteEntryDialog, renderRuleList } from './warp-rule-list.js';
 
 export const WARP_MODE_KEYS = {
@@ -24,6 +26,7 @@ let lastInstalled = false;
 let snapshot = null;
 let busy = false;
 let polling = null;
+let reschedulePoll;
 let installing = false;
 let operation = null;
 let operationError = null;
@@ -96,6 +99,26 @@ function diagnosticErrors() {
     ...(snapshot?.applications?.error ? [snapshot.applications.error] : []),
     ...(snapshot?.connections || []).filter(c => c.state === 'failed' && c.error).slice(-5).map(c => `${c.target}: ${c.error}`),
   ])];
+}
+
+function animateBadge(badge) {
+  let previous = 0;
+  let animation;
+  let label;
+  new MutationObserver(() => {
+    const text = badge.textContent.trim();
+    if (text === label) return;
+    label = text;
+    badge.title = text;
+    const from = animation?.playState === 'running' ? badge.getBoundingClientRect().width : previous;
+    animation?.cancel();
+    previous = badge.closest('.has-warp') ? badge.getBoundingClientRect().width : 0;
+    if (from && previous && from !== previous && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      animation = badge.animate([{ width: from + 'px' }, { width: previous + 'px' }], {
+        duration: 180, easing: 'ease-out',
+      });
+    }
+  }).observe(badge, { childList: true, subtree: true, characterData: true });
 }
 
 function layout(installed) {
@@ -239,6 +262,8 @@ function render() {
   renderWarpInfo();
   renderReport();
   wireSock?.render(lastInstalled, busy || checking);
+  const button = $('warp-native-panel').hidden ? $('wiresock-connect') : $('warp-connect');
+  updateConnectionMotion($('warp-card'), button, $('warp-card').dataset.state);
 }
 
 function renderReport() {
@@ -311,11 +336,13 @@ async function checkStatus() {
   finally { checking = false; render(); }
 }
 
-async function refresh({ duringCheck = false } = {}) {
+async function refresh({ duringCheck = false, periodic = false } = {}) {
   if (busy || polling || (checking && !duringCheck)) return polling;
   polling = (async () => {
     try {
-      snapshot = await invoke('get_warp_status');
+      const next = await invoke('get_warp_status');
+      if (periodic && !requestError && JSON.stringify(next) === JSON.stringify(snapshot)) return;
+      snapshot = next;
       requestError = null;
       const error = snapshot.automation_error || snapshot.sites_error || snapshot.applications_error || snapshot.error;
       if (snapshot.automation?.restore_rules && error) {
@@ -327,9 +354,13 @@ async function refresh({ duringCheck = false } = {}) {
       } else { automationNotice = ''; }
     } catch (error) {
       if (checking || error?.code !== 'warp_busy') requestError = error;
-    } finally { render(); }
+    }
+    render();
   })();
-  try { await polling; } finally { polling = null; }
+  try { await polling; } finally {
+    polling = null;
+    if (!periodic) reschedulePoll?.();
+  }
 }
 
 async function act(command, args, state = null) {
@@ -413,7 +444,18 @@ export function initWarp() {
   zapret.prepend(zapretHeader);
   const fragment = document.createElement('template');
   fragment.innerHTML = markup;
+  const actions = fragment.content.querySelector('#tunnel-actions');
+  for (const row of fragment.content.querySelectorAll('.warp-secondary-actions')) {
+    row.append(actions.content.cloneNode(true));
+    for (const button of row.children) button.id = row.dataset.provider + '-' + button.dataset.action;
+  }
+  actions.remove();
   hero.append(fragment.content);
+  const settings = $('wiresock-open-settings');
+  settings.setAttribute('aria-haspopup', 'dialog');
+  settings.setAttribute('aria-controls', 'wiresock-connection-settings');
+  animateBadge(statusHeading);
+  animateBadge($('warp-state'));
   const dialogs = ['warp-status-dialog', 'wiresock-setup-dialog', 'wiresock-status-dialog', 'wiresock-split-dialog', 'wiresock-add-profile-dialog', 'wiresock-connection-settings'].map($);
   document.body.append(...dialogs);
   heading = hero.querySelector('.connection-heading');
@@ -513,15 +555,10 @@ export function initWarp() {
   $('nav-warp-settings').hidden = false;
   render();
   // The tray can briefly hold the backend gate during initial detection.
-  async function poll() {
-    try {
-      await refresh();
-    } catch (error) {
-      console.error('Could not refresh WARP controls:', error);
-    }
-    window.setTimeout(poll, snapshot || requestError ? 3000 : 200);
-  }
-  void poll();
+  reschedulePoll = schedulePoll(() => refresh({ periodic: true }), () => {
+    if (!snapshot && !requestError) return 200;
+    return snapshot?.installed === false ? 30000 : 3000;
+  }, { background: 30000 });
   return invoke('get_tunnel_installations').then(detected => {
     if (typeof snapshot?.installed !== 'boolean' && typeof detected?.warp === 'boolean') {
       lastInstalled = detected.warp;

@@ -1,19 +1,34 @@
-// Shared with local tests; this step only reads GitHub state.
-module.exports = async function resolveRelease({ github, context, core, tag, version }) {
-  if (tag !== `v${version}`) {
-    throw new Error(`Release tag must match the checked-out version: expected v${version}, received ${tag}.`);
+module.exports = async function resolveRelease({ github, context, tag, version }) {
+  if (tag !== 'v' + version) throw new Error('Release tag must match the checked-out version.');
+  const repos = github.rest.repos;
+  const repo = context.repo;
+  // The tag endpoint can omit drafts. Authenticated listing includes them.
+  for await (const page of github.paginate.iterator(repos.listReleases, { ...repo, per_page: 100 })) {
+    const existing = page.data.find(r => r.tag_name === tag);
+    if (!existing) continue;
+    if (!existing.draft || !existing.prerelease || existing.author.login !== 'github-actions[bot]') {
+      throw new Error('Refusing to overwrite an existing release for ' + tag);
+    }
+    return existing.id;
   }
-  let release;
+
+  let previous;
   try {
-    release = (await github.rest.repos.getReleaseByTag({ ...context.repo, tag })).data;
+    previous = (await repos.getLatestRelease(repo)).data.tag_name;
   } catch (error) {
     if (error.status !== 404) throw error;
-    if (context.eventName === 'workflow_dispatch') {
-      throw new Error(`Release ${tag} does not exist. Manual rebuild requires an existing release or draft.`);
-    }
   }
-  core.setOutput('release_id', release ? String(release.id) : '');
-  core.setOutput('draft', release ? String(release.draft) : 'true');
-  core.setOutput('prerelease', release ? String(release.prerelease) : 'false');
-  core.info(release ? `Rebuilding existing release ${tag} (${release.id}) from the selected workflow revision.` : `Creating a new draft release for ${tag}.`);
+  const { data: notes } = await repos.generateReleaseNotes({
+    ...repo, tag_name: tag, previous_tag_name: previous,
+  });
+  let body = notes.body || '';
+  if (previous) {
+    const compare = context.serverUrl + '/' + repo.owner + '/' + repo.repo + '/compare/' + previous + '...' + tag;
+    if (!body.includes(compare)) body = (body + '\n\n**Full Changelog**: ' + compare).trim();
+  }
+  const { data } = await repos.createRelease({
+    ...repo, tag_name: tag, name: 'ZAPRET UI ' + tag, body,
+    draft: true, prerelease: true, make_latest: 'false',
+  });
+  return data.id;
 };

@@ -27,7 +27,7 @@ jobs:
         run: node --test scripts/installer-identity.test.mjs
       - name: Verify VirusTotal release integration
         run: node --test scripts/virustotal-release.test.mjs
-      - name: Verify manual release selection
+      - name: Verify release numbering and draft recovery
         run: node --test scripts/resolve-release.test.mjs
       - name: Test Flowseal version comparison
         run: npm run test:flowseal-version

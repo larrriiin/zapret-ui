@@ -1,3 +1,4 @@
+import { schedulePoll } from '../lib/polling.js';
 import './automations.css';
 
 import { createRuleSorter, createRuleMenu } from './automations-interactions.js';
@@ -526,7 +527,7 @@ export function initAutomations() {
 
   refresh();
 
-  setInterval(() => { if (!$('section-automations').classList.contains('hidden')) refresh(); }, 2500);
+  schedulePoll(() => !$('section-automations').classList.contains('hidden') && refresh(), 2500, { immediate: false });
 
 }
 

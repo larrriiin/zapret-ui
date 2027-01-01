@@ -32,10 +32,7 @@
       <button id="warp-connect" type="button" class="ui-button ui-button-connect connect-glow">
         <span id="warp-connect-label"></span><span class="material-symbols-outlined" aria-hidden="true">power_settings_new</span>
       </button>
-      <div class="warp-secondary-actions">
-        <button id="warp-refresh" type="button" class="ui-button ui-button-status ui-button-status-check"><span data-i18n="check_status"></span><span class="material-symbols-outlined" aria-hidden="true">query_stats</span></button>
-        <button id="warp-open-settings" type="button" class="ui-button ui-button-status"><span data-i18n="settings"></span><span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
-      </div>
+      <div class="warp-secondary-actions" data-provider="warp"></div>
     </div>
     </div>
     <div id="wiresock-panel" class="contents" hidden>
@@ -58,15 +55,16 @@
         <button id="wiresock-connect" type="button" class="ui-button ui-button-connect connect-glow">
           <span id="wiresock-connect-label"></span><span class="material-symbols-outlined" aria-hidden="true">power_settings_new</span>
         </button>
-        <div class="warp-secondary-actions">
-        <button id="wiresock-refresh" type="button" class="ui-button ui-button-status ui-button-status-check"><span data-i18n="check_status"></span><span class="material-symbols-outlined" aria-hidden="true">query_stats</span></button>
-          <button id="wiresock-open-settings" type="button" class="ui-button ui-button-status" aria-haspopup="dialog" aria-controls="wiresock-connection-settings"><span data-i18n="settings"></span><span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
-        </div>
+        <div class="warp-secondary-actions" data-provider="wiresock"></div>
       </div>
     </div>
   </div>
   <div id="warp-card-initializing" class="warp-card-initializing" role="status" hidden data-i18n="warp_initializing"></div>
 </article>
+<template id="tunnel-actions">
+  <button data-action="refresh" type="button" class="ui-button ui-button-status ui-button-quiet ui-button-status-check"><span data-i18n="check_status"></span><span class="material-symbols-outlined" aria-hidden="true">query_stats</span></button>
+  <button data-action="open-settings" type="button" class="ui-button ui-button-status ui-button-quiet"><span data-i18n="settings"></span><span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
+</template>
 <dialog id="wiresock-connection-settings" class="ui-dialog" aria-labelledby="wiresock-connection-settings-title">
   <h2 id="wiresock-connection-settings-title" class="font-headline text-lg font-bold" data-i18n="wiresock_connection_settings"></h2>
   <div class="warp-preference mt-3">

@@ -30,6 +30,38 @@ test('WARP settings workflows, traffic navigation, update modal and RU/EN themes
     await startupPage.goto(`http://127.0.0.1:${server.config.server.port}/warp-preview.html?startup-test`);
     await startupPage.click('#aux-provider-wiresock');
     await startupPage.locator('#wiresock-profile-label').filter({ hasText: 'Office' }).waitFor();
+    await startupPage.evaluate(() => document.fonts.ready);
+    for (const selector of ['#hero-status', '#warp-state']) {
+      const sizes = await startupPage.locator(selector).evaluate(async label => {
+        const badge = label.closest('h2, .provider-badge');
+        const original = label.textContent;
+        const results = [];
+        for (const text of ['Отключено', 'Подключено', 'Disconnected', 'Connected']) {
+          label.textContent = text;
+          await Promise.resolve();
+          const animations = badge.getAnimations().filter(a => a.effect.getKeyframes().some(k => k.width));
+          await Promise.all(animations.map(a => a.finished));
+          results.push({ text, animated: animations.length > 0, height: badge.offsetHeight,
+            overflow: badge.scrollWidth - badge.clientWidth });
+        }
+        label.textContent = original;
+        return results;
+      });
+      for (const size of sizes) {
+        assert.equal(size.height, 26, selector + ' ' + size.text);
+        assert.equal(size.overflow, 0, selector + ' ' + size.text);
+      }
+      assert.ok(sizes[1].animated, selector + ' animates on status change');
+    }
+    const borders = await startupPage.evaluate(() => ['warp', 'wiresock'].map(provider =>
+      ['refresh', 'open-settings'].map(action => getComputedStyle(document.getElementById(provider + '-' + action)).border)));
+    assert.deepEqual(borders[0], borders[1]);
+    const colors = await startupPage.evaluate(() => {
+      document.documentElement.style.setProperty('--color-primary', '#123456');
+      return [...document.querySelectorAll('#game-udp .material-symbols-outlined, #warp-provider-cloud')]
+        .map(icon => getComputedStyle(icon).color);
+    });
+    assert.deepEqual(colors, ['rgb(18, 52, 86)', 'rgb(18, 52, 86)']);
     await startupPage.click('#wiresock-open-settings');
     await startupPage.click('#wiresock-tunnel-start');
     await startupPage.click('#wiresock-connection-settings-close');

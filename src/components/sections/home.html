@@ -46,7 +46,7 @@
 
             <div class="connection-actions flex flex-col gap-2 w-full">
                 <button id="connect-btn" data-action="start" data-mode="service"
-                    class="group relative w-full py-4 bg-primary rounded-2xl transition-all duration-300 hover:scale-[1.02] connect-glow disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100">
+                    class="group relative w-full py-4 bg-primary rounded-2xl transition-all duration-300 connect-glow disabled:opacity-50 disabled:cursor-not-allowed">
                     <span
                         class="flex flex-nowrap items-center justify-center gap-2 text-on-primary font-headline font-bold text-sm tracking-widest uppercase px-2">
                         <span id="connect-btn-text" class="whitespace-nowrap" data-i18n="run_service">Run as Service</span>
@@ -68,7 +68,7 @@
                     <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>
                 </button>
                 <button id="check-status-btn"
-                    class="ui-button group relative w-full">
+                    class="ui-button ui-button-quiet group relative w-full">
                     <span
                         class="flex items-center justify-center gap-2 text-secondary font-headline font-bold text-[10px] tracking-[0.2em] uppercase">
                         <span id="check-status-btn-text" data-i18n="check_status">Check Status</span>
@@ -147,7 +147,7 @@
                 </div>
                 <div id="game-udp"
                     class="ui-panel py-5 px-4 flex flex-col items-center gap-2 hover:border-primary/40 transition-colors cursor-pointer">
-                    <span class="material-symbols-outlined text-tertiary text-xl">router</span>
+                    <span class="material-symbols-outlined text-primary text-xl">router</span>
                     <span
                         class="text-[10px] font-bold uppercase tracking-tighter text-on-surface-variant" data-i18n="udp">UDP</span>
                 </div>

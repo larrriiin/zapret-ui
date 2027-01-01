@@ -1,37 +1,22 @@
-name: "publish"
+name: Create Release
 on:
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: 'Existing release tag to rebuild (must match the selected branch version, e.g. v26.9.4)'
-        required: true
-        type: string
-  push:
-    tags:
-      - 'v*'
 
 concurrency:
-  # Serialize releases sharing the public VirusTotal API quota.
   group: publish
   cancel-in-progress: false
 
 jobs:
   publish-tauri:
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [windows-latest]
-
-    runs-on: ${{ matrix.platform }}
-    env:
-      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
       - name: setup node
         uses: actions/setup-node@v7
         with:
@@ -45,18 +30,10 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:VIRUSTOTAL_API_KEY)) {
             throw 'Add the VIRUSTOTAL_API_KEY repository secret in Settings > Secrets and variables > Actions.'
           }
-      - name: Verify VirusTotal integration
-        run: node --test scripts/virustotal-release.test.mjs
-      - name: Verify version consistency
-        run: node scripts/check-versions.mjs
-      - name: Resolve target release
-        id: release
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const resolveRelease = require('./scripts/resolve-release.cjs');
-            const config = require('./src-tauri/tauri.conf.json');
-            await resolveRelease({ github, context, core, tag: process.env.RELEASE_TAG, version: config.version });
+      - name: Test release automation
+        run: node --test scripts/virustotal-release.test.mjs scripts/resolve-release.test.mjs
+      - name: Assign version and push release commit and tag
+        run: node scripts/release-version.cjs
       - name: install Rust stable
         uses: dtolnay/rust-toolchain@stable
       - name: Rust cache
@@ -65,32 +42,38 @@ jobs:
           workspaces: 'src-tauri'
           shared-key: 'zapret-ui-rust-cache'
       - name: install frontend dependencies
-        run: npm install
+        run: npm ci
       - name: Test updater compatibility
         shell: powershell
         run: |
           node --test scripts/prepare-installer-update.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Updater manifest tests failed.' }
-          node --test scripts/resolve-release.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'Release selection tests failed.' }
           node --test scripts/installer-identity.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Installer identity migration tests failed.' }
           node --test scripts/update-check-privacy.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Update proxy privacy tests failed.' }
           node --test scripts/first-run-state.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'First-run state tests failed.' }
+      - name: Resolve target release
+        id: release
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const resolveRelease = require('./scripts/resolve-release.cjs');
+            const { version } = require('./src-tauri/tauri.conf.json');
+            const id = await resolveRelease({ github, context, tag: process.env.RELEASE_TAG, version });
+            core.setOutput('release_id', String(id));
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           ZAPRET_UPDATE_PROXY: ${{ secrets.ZAPRET_UPDATE_PROXY }}
         with:
           releaseId: ${{ steps.release.outputs.release_id }}
           tagName: ${{ env.RELEASE_TAG }}
-          releaseName: "ZAPRET UI ${{ env.RELEASE_TAG }}"
-          releaseBody: |
-            See the assets below for the latest installers and update artifacts.
-          releaseDraft: ${{ steps.release.outputs.draft }}
-          prerelease: ${{ steps.release.outputs.prerelease }}
+          releaseDraft: true
+          prerelease: true
           # The final manifest is generated below from this run's signed bundles.
           uploadUpdaterJson: false
       - name: Connect native NSIS updater
@@ -113,23 +96,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Failed to upload NSIS updater.' }
           gh release upload $env:RELEASE_TAG artifacts/installer/latest.json --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Failed to upload updater manifest.' }
-          # Only retire the obsolete wrapper after its native replacement and
-          # manifest are available, including when rebuilding an existing release.
-          $assets = gh release view $env:RELEASE_TAG --json assets --jq '.assets[].name'
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to list release assets.' }
-          foreach ($legacy in @(
-            "ZAPRET_${version}_x64-setup.exe",
-            "ZAPRET_${version}_x64-setup.exe.sig",
-            "ZAPRET_${version}_x64_en-US.msi",
-            "ZAPRET_${version}_x64_en-US.msi.sig",
-            "ZAPRET_${version}_x64-branded-setup.exe",
-            "ZAPRET_${version}_x64-branded-setup.exe.sig"
-          )) {
-            if ($assets -contains $legacy) {
-              gh release delete-asset $env:RELEASE_TAG $legacy --yes
-              if ($LASTEXITCODE -ne 0) { throw 'Failed to retire obsolete wrapper asset.' }
-            }
-          }
       - name: Scan installers and update release security sections
         timeout-minutes: 35
         uses: actions/github-script@v9
@@ -141,13 +107,12 @@ jobs:
             const { resolve } = require('node:path');
             const { scanRelease } = await import(pathToFileURL(resolve('scripts/virustotal-release.mjs')).href);
             const config = require('./src-tauri/tauri.conf.json');
-            const { data: release } = await github.rest.repos.getReleaseByTag({ ...context.repo, tag: process.env.RELEASE_TAG });
             await scanRelease({ github, context, core, apiKey: process.env.VIRUSTOTAL_API_KEY,
-              releaseId: release.id, version: config.version });
-      - name: Publish completed release
+              releaseId: Number('${{ steps.release.outputs.release_id }}'), version: config.version });
+      - name: Publish completed pre-release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release edit $env:RELEASE_TAG --title "ZAPRET UI $env:RELEASE_TAG" --draft=false
+          gh release edit $env:RELEASE_TAG --draft=false --prerelease --latest=false
           if ($LASTEXITCODE -ne 0) { throw 'Failed to publish the completed release.' }

@@ -29,7 +29,7 @@ window.__TAURI__.core.invoke = async (command, args) => {
   if (command === 'get_zapret_status') return { ...control.status };
   if (['start_zapret', 'stop_zapret', 'restart_zapret'].includes(command)) {
     control.calls.push({ command, args });
-    if (command !== 'restart_zapret') throw new Error('Unexpected start/stop IPC');
+    if (command !== 'restart_zapret' && !(command === 'stop_zapret' && control.expectStop)) throw new Error('Unexpected start/stop IPC');
     return new Promise((resolve, reject) => {
       control.finish = (error) => error ? reject(error) : resolve();
     });

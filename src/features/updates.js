@@ -9,6 +9,8 @@ import {
   updateRestartBanner,
   updateRestartOverlay,
 } from '../lib/restart.js';
+import { pollFakes } from './fakes.js';
+import { pollFilters } from './filters.js';
 import { pollStatus } from './status.js';
 import { refreshCoreVersion } from './versions.js';
 import { loadStrategies } from './strategies.js';
@@ -127,7 +129,7 @@ async function downloadAndInstallCoreUpdate(useProxy = false, customProxy = null
     if (restartOverlayVisible) endRestart();
     restartOverlayVisible = false;
 
-    await Promise.all([refreshCoreVersion(), loadStrategies(), pollStatus()]);
+    await Promise.all([refreshCoreVersion(), loadStrategies().then(() => pollStatus()), pollFilters(), pollFakes()]);
     if (modalTitle) modalTitle.textContent = result.status === 'up_to_date'
       ? t('up_to_date')
       : t('core_update_complete_title');
@@ -455,7 +457,7 @@ function initIPSetUpdateButton() {
         : t('ipset_no_changes');
       statusEl.classList.remove('text-error-dim');
       statusEl.classList.add('text-secondary');
-      if (result.changed) await markRestartIfServiceRunning();
+      if (result.changed) await Promise.all([pollFilters(), markRestartIfServiceRunning()]);
     } catch (err) {
       statusEl.textContent = `${t('error')}: ${err}`;
       statusEl.classList.remove('text-secondary');
@@ -497,9 +499,7 @@ function initLegacyUpdateNowButton() {
       statusEl.className = 'text-xs text-secondary font-mono mb-3 text-center';
 
       statusEl.textContent = t('core_update_complete_title');
-      await pollStatus();
-
-      await refreshCoreVersion();
+      await Promise.all([pollStatus(), pollFilters(), pollFakes(), refreshCoreVersion()]);
 
       updateNowBtn.textContent = t('done');
       updateNowBtn.disabled = false;
@@ -567,8 +567,7 @@ function initCoreRollback() {
       restartOverlayVisible = false;
       await refreshRollbackState();
       await refreshCoreVersion();
-      await loadStrategies();
-      await pollStatus();
+      await Promise.all([loadStrategies().then(() => pollStatus()), pollFilters(), pollFakes()]);
       await showAlert(t('core_rollback_success'), t('core_rollback_title'));
     } catch (err) {
       if (restartOverlayVisible) endRestart();

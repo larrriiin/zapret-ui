@@ -93,6 +93,7 @@ export function createWarpDropdown(prefix, { searchable = false, placeholder = '
   function init(popupHost = document.body) {
     const trigger = node('trigger');
     const list = node('options');
+    let anchor;
     // Escape card stacking contexts; native dialogs keep their popups inside the modal top layer.
     popupHost.append(list);
     function show(last = false, moveFocus = false) {
@@ -101,6 +102,7 @@ export function createWarpDropdown(prefix, { searchable = false, placeholder = '
       render(currentOptions, currentSelection, false);
       open = true; list.hidden = false;
       const rect = trigger.getBoundingClientRect();
+      anchor = rect;
       list.style.width = `${rect.width}px`;
       list.style.left = `${rect.left}px`;
       const scroller = node('options-list');
@@ -143,7 +145,12 @@ export function createWarpDropdown(prefix, { searchable = false, placeholder = '
     document.addEventListener('keydown', event => { if (open && event.key === 'Escape') { event.preventDefault(); close(true); } });
     document.addEventListener('click', event => { if (open && !node('dropdown').contains(event.target) && !list.contains(event.target)) close(); });
     window.addEventListener('resize', () => close());
-    document.addEventListener('scroll', event => { if (open && !list.contains(event.target)) close(); }, true);
+    document.addEventListener('scroll', event => {
+      if (!open || list.contains(event.target)) return;
+      // A scroll that brought the trigger into view can be dispatched after its click.
+      const rect = trigger.getBoundingClientRect();
+      if (rect.top !== anchor.top || rect.left !== anchor.left) close();
+    }, true);
   }
 
   return { init, render, close };

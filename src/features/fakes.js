@@ -1,3 +1,4 @@
+import { snapshotReader } from '../lib/polling.js';
 import { $, invoke } from '../lib/core.js';
 import { restartServiceIfRunning } from '../lib/restart.js';
 import { t } from '../lib/i18n.js';
@@ -87,14 +88,7 @@ export function updateFakesUI(fakesInfo) {
   renderFakeOptionsList('game');
 }
 
-export async function pollFakes() {
-  try {
-    const fakesInfo = await invoke('get_fakes_info');
-    updateFakesUI(fakesInfo);
-  } catch (err) {
-    console.error('Error polling fakes info:', err);
-  }
-}
+export const pollFakes = snapshotReader(() => invoke('get_fakes_info'), updateFakesUI);
 
 export async function handleFakeChange(fakeType, fakeName) {
   if (!fakeName) return;

@@ -22,7 +22,7 @@ function fixture() {
         break;
       case 'get_fakes_info': return structuredClone(fakes);
       case 'get_zapret_status': return { running: true, strategy: 'general', mode: 'service' };
-      case 'stop_zapret': case 'start_zapret': break;
+      case 'restart_zapret': break;
       default: throw new Error(`Unexpected command: ${command}`);
     }
   } } } };
@@ -57,8 +57,7 @@ test('a changed choice still saves and restarts once; repeating it does nothing'
     calls.length = 0;
     await change();
     assert.equal(calls.filter(([command]) => command === value).length, 1);
-    assert.equal(calls.filter(([command]) => command === 'stop_zapret').length, 1);
-    assert.equal(calls.filter(([command]) => command === 'start_zapret').length, 1);
+    assert.equal(calls.filter(([command]) => command === 'restart_zapret').length, 1);
     calls.length = 0;
     await change();
     assert.deepEqual(calls, []);

@@ -240,7 +240,9 @@ test('release integration scans exact bundles, checks published digests, then ed
 
 test('workflow requires secret, scans before publication, and never overwrites notes afterward', async () => {
   const workflow = await readFile(new URL('../.github/workflows/releaser.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.indexOf('Check VirusTotal configuration') < workflow.indexOf('Resolve target release'));
-  assert.ok(workflow.indexOf('await scanRelease') < workflow.indexOf('--draft=false'));
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.doesNotMatch(workflow, /^\s*push:|release_tag:|releaseBody:/m);
+  assert.match(workflow, /Check VirusTotal configuration[\s\S]*release-version\.cjs[\s\S]*Resolve target release/);
+  assert.match(workflow, /await scanRelease[\s\S]*--draft=false --prerelease --latest=false/);
   assert.ok(!workflow.includes('--notes'));
 });

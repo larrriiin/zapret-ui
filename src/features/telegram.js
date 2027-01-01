@@ -1,3 +1,4 @@
+import { schedulePoll, snapshotReader } from '../lib/polling.js';
 import { $, invoke, listen } from '../lib/core.js';
 import { t, onLangChange } from '../lib/i18n.js';
 import { state } from '../lib/state.js';
@@ -120,10 +121,17 @@ function render() {
   setTelegramSettingsBusy(disabled || !installed || snapshot?.running, snapshot?.running === true, disabled || !installed);
   renderTelegramReport();
 }
-async function refresh() {
-  try { snapshot = await invoke('get_telegram_status'); await refreshTelegramSettings(snapshot.installed); render(); }
-  catch (error) { $('telegram-settings-message').textContent = moduleError(error); }
-}
+let reschedulePoll;
+const refresh = snapshotReader(async () => {
+  try {
+    const next = await invoke('get_telegram_status');
+    await refreshTelegramSettings(next.installed);
+    return next;
+  } catch (error) {
+    $('telegram-settings-message').textContent = moduleError(error);
+    throw error;
+  }
+}, next => { snapshot = next; reschedulePoll?.(); render(); });
 async function action(work, output = 'telegram-message') {
   if (busy) return;
   busy = true; $(output).textContent = ''; delete $(output).dataset.state; render();
@@ -167,6 +175,5 @@ export function initTelegram() {
   $('telegram-logs-panel').addEventListener('toggle', event => { if (event.target.open) refreshLogs(); });
   onLangChange(() => { render(); renderTelegramReport(); });
   listen('telegram-module-changed', () => { invalidateTelegramSettings(); refresh(); }).catch(console.error);
-  refresh();
-  setInterval(() => { if (!busy) refresh(); }, 3000);
+  reschedulePoll = schedulePoll(() => !busy && refresh({ periodic: true }), () => snapshot?.installed === false ? 30000 : 3000);
 }

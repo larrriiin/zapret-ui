@@ -4,8 +4,9 @@ const VERSION_DISPLAYS = ['version-display', 'latest-version-number', 'update-cu
 
 export async function loadVersions() {
   try {
-    const localVersion = await invoke('get_local_version_cmd');
-    const uiVersion = await invoke('get_ui_version_cmd');
+    const [localVersion, uiVersion] = await Promise.all([
+      invoke('get_local_version_cmd'), invoke('get_ui_version_cmd'),
+    ]);
 
     VERSION_DISPLAYS.forEach((id) => {
       const el = $(id);

@@ -24,7 +24,7 @@
   <a href="https://github.com/larrriiin/zapret-ui/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/larrriiin/zapret-ui?display_name=tag&sort=date"></a>
   <a href="https://github.com/larrriiin/zapret-ui/releases"><img alt="Downloads" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Flarrriiin%2Fzapret-ui%2Fbadges%2Finstaller-downloads.json"></a>
   <a href="https://github.com/larrriiin/zapret-ui/actions/workflows/checks.yml"><img alt="CI" src="https://github.com/larrriiin/zapret-ui/actions/workflows/checks.yml/badge.svg"></a>
-  <a href="https://github.com/larrriiin/zapret-ui/actions/workflows/releaser.yml"><img alt="Automatic release build" src="https://github.com/larrriiin/zapret-ui/actions/workflows/releaser.yml/badge.svg?event=push"></a>
+  <a href="https://github.com/larrriiin/zapret-ui/actions/workflows/releaser.yml"><img alt="Automatic release build" src="https://github.com/larrriiin/zapret-ui/actions/workflows/releaser.yml/badge.svg?event=workflow_dispatch"></a>
 </p>
 
 <p align="center">
@@ -245,25 +245,9 @@ GitHub Actions выполняет:
 - регулярный аудит Rust-зависимостей;
 - автоматическую сборку Windows-релиза и артефактов встроенного обновления.
 
-Чтобы выпустить новую версию ZAPRET UI:
+Для выпуска ZAPRET UI откройте **Actions → [Create Release](.github/workflows/releaser.yml) → Run workflow** и выберите `main`. Боту нужны права на запись в `main` и создание тегов. Он обновит версии npm, Cargo и Tauri одним коммитом и поставит тег с годом, месяцем по Москве и следующим номером за месяц (например, `v27.1.1`). Каждый новый запуск резервирует номер при отправке тега. Для повтора с тем же номером используйте **Re-run failed jobs**.
 
-```powershell
-npm run set-version -- X.Y.Z
-npm install --package-lock-only
-
-cd src-tauri
-cargo build
-cd ..
-```
-
-После проверки изменений создайте и отправьте тег:
-
-```powershell
-git tag vX.Y.Z
-git push origin vX.Y.Z
-```
-
-Тег `v*` запускает workflow [`publish`](.github/workflows/releaser.yml). GitHub автоматически собирает приложение на Windows и публикует GitHub Release с установщиком и подписанными артефактами обновления Tauri.
+Когда подписанные файлы обновления и отчёты VirusTotal будут готовы, появится публичный пререлиз. Дополните автоматически созданное описание, снимите **Set as a pre-release**, выберите **Set as the latest release** и сохраните изменения. Стабильное обновление станет доступно без повторной сборки.
 
 Чтобы перевести проверенный выпуск Flowseal в стабильный канал ядра:
 
@@ -505,25 +489,9 @@ GitHub Actions performs:
 - scheduled Rust dependency audits;
 - automatic Windows release builds and updater artifact publication.
 
-To release a new ZAPRET UI version:
+To release ZAPRET UI, open **Actions → [Create Release](.github/workflows/releaser.yml) → Run workflow** on `main`. The bot needs permission to push to `main` and create tags. It updates npm, Cargo and Tauri versions in one commit and tags it with the Moscow year, month and next number for that month (e.g. `v27.1.1`). Each new run reserves a number when the tag is pushed. Use **Re-run failed jobs** to retry the same version.
 
-```powershell
-npm run set-version -- X.Y.Z
-npm install --package-lock-only
-
-cd src-tauri
-cargo build
-cd ..
-```
-
-After reviewing and testing the changes, create and push a tag:
-
-```powershell
-git tag vX.Y.Z
-git push origin vX.Y.Z
-```
-
-Any `v*` tag triggers the [`publish`](.github/workflows/releaser.yml) workflow. GitHub automatically builds the application on Windows and publishes a GitHub Release containing the installer and signed Tauri updater artifacts.
+After the signed update artifacts and VirusTotal reports are ready, the workflow publishes a public pre-release. Edit the generated notes, clear **Set as a pre-release**, select **Set as the latest release** and save to enable stable updates. No rebuild is needed.
 
 To promote a tested Flowseal release to the stable core channel:
 

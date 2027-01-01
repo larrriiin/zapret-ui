@@ -1,9 +1,10 @@
+import { schedulePoll, trackWindowVisibility } from './lib/polling.js';
 import './styles.css';
 import { initPreferences } from './lib/preferences.js';
 import { initAutomations } from './features/automations.js';
 import { initTheme, syncThemeFromStorage } from './features/theme.js';
 import { mountComponents } from './components/index.js';
-import { $, invoke } from './lib/core.js';
+import { $, invoke, getCurrentWindow } from './lib/core.js';
 import { initI18n, toggleLanguage, setLanguage, onLangChange, syncTrayLocalization } from './lib/i18n.js';
 import { state } from './lib/state.js';
 import {
@@ -70,27 +71,11 @@ window.addEventListener('DOMContentLoaded', async () => {
   const forceShow = resumeSetup || await maybeShowFirstRun();
   if (resumeSetup) await openSetup({ repeat: elevationContext.repeat, clearLists: elevationContext.clear_lists, restoreMain: false });
 
-  await loadCachedTestResults();
-  await loadStrategies();
+  // Apply the running strategy after restoring the user's last selection.
+  await Promise.all([loadStrategies().then(() => pollStatus()), pollFilters()]);
   initStrategyDropdown();
   initCustomStrategyImport();
-
-  await loadVersions();
-
-  await pollStatus();
-  await pollFilters();
-  await pollFakes();
   syncTrayLocalization();
-
-  async function pollHome() {
-    if (!state.setupActive) {
-      await pollStatus();
-      await pollFilters();
-      await pollFakes();
-    }
-    setTimeout(pollHome, 2000);
-  }
-  setTimeout(pollHome, 2000);
 
   initNavigation();
   initAutomations();
@@ -166,6 +151,17 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (elevationContext && elevationContext.section !== 'setup') showSection(elevationContext.section);
   document.documentElement.classList.remove('app-loading');
   await invoke('show_app_window', { force: forceShow });
+  if (window.__TAURI__?.window?.getCurrentWindow) trackWindowVisibility(getCurrentWindow());
+  // These do not affect the initial window geometry.
+  void loadVersions();
+  void loadCachedTestResults().then(renderStrategyList);
+  const periodic = { periodic: true };
+  schedulePoll(() => !state.setupActive && pollStatus(periodic), 2000, { immediate: false });
+  schedulePoll(() => !state.setupActive && pollFilters(periodic), 15000, { immediate: false });
+  schedulePoll(() => !state.setupActive && pollFakes(periodic), 30000);
+  $('advanced-settings')?.addEventListener('toggle', event => {
+    if (event.target.open) void pollFakes(periodic);
+  });
   if (elevationContext?.wiresock_setup) resumeWireSockSetup(elevationContext.wiresock_setup);
   } catch (error) {
     console.error('Startup failed:', error);

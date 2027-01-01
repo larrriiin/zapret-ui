@@ -135,14 +135,26 @@ $('check-status-btn').click(); await wait(100);
 check(!$('status-modal').classList.contains('hidden') && $('status-content').textContent.includes('general (ALT12)'), 'Zapret status opens and renders its report');
 check($('status-modal-title').textContent === 'Статус ZAPRET', 'Zapret status title names ZAPRET');
 $('status-modal-close').click();
+function connectionGeometry() {
+  const button = $('warp-connect');
+  const { width, height } = button.getBoundingClientRect();
+  return [width, height, getComputedStyle(button).borderRadius].join('/');
+}
+const idleGeometry = connectionGeometry();
 $('warp-connect').click();
 check(!$('warp-connect').disabled && $('warp-connect-label').textContent === 'Отменить подключение', 'Pending connect can be cancelled with the same button');
-await wait(20); $('warp-connect').click();
+await wait(20);
+check($('warp-card').querySelector('.ui-connection-frame')?.dataset.direction === 'connecting', 'Connection traces the card outline');
+check($('warp-connect').querySelector('.ui-connection-indicator')?.textContent === 'Отмена', 'The button still offers cancellation');
+$('warp-connect').click();
+check($('warp-card').querySelector('.ui-connection-frame')?.dataset.direction === 'disconnecting', 'Cancellation reverses the outline');
 check($('warp-connect').disabled, 'Cancellation prevents repeated disconnect commands');
 await wait(200);
 check(!connected && calls.filter(c=>c==='disconnect_warp').length === 1, 'Cancellation disconnects after the pending CLI command');
 pendingConnection = true; $('warp-connect').click(); await wait(200);
 check(!$('warp-connect').disabled && $('warp-connect-label').textContent === 'Отменить подключение', 'An unestablished tunnel remains cancellable after CLI returns');
+check(connectionGeometry() === idleGeometry, 'Connecting preserves button dimensions and corners');
+check($('warp-card').querySelectorAll('.ui-connection-frame path').length === 2, 'Polling preserves a single pair of outline paths');
 $('warp-connect').click(); await wait(200);
 check(!connected && !pendingConnection, 'Cancellation stops an unestablished tunnel');
 const connectionsBeforeModeChange = calls.filter(command => command === 'connect_warp').length;
@@ -158,12 +170,8 @@ updateStatusUI({running:false}); await wait(350);
 check(['connect-btn','warp-connect'].every(id => getComputedStyle($(id)).backgroundColor === 'rgba(0, 0, 0, 0)'), 'Disconnected connection buttons are both outlined');
 updateStatusUI({running:true, strategy:'general (ALT12)'});
 $('warp-connect').click(); await wait(350);
+check(connectionGeometry() === idleGeometry, 'Confirmation preserves button dimensions and corners');
 check(connected && $('connect-btn').dataset.action === 'stop', 'Both providers stay connected independently');
-check(getComputedStyle($('connect-btn')).backgroundColor === getComputedStyle($('warp-connect')).backgroundColor, 'Connected buttons use the same fill');
-for (const [left, right] of [['connect-btn', 'warp-connect'], ['check-status-btn', 'warp-refresh']]) {
-  const a = $(left).getBoundingClientRect(), b = $(right).getBoundingClientRect();
-  check((left !== 'connect-btn' || Math.abs(a.width - b.width) < 1) && a.height === b.height, `${left} and ${right} align; settings stays available beside WARP status`);
-}
 $('warp-mode-trigger').click();
 const warpRow = $('warp-mode-options-list').querySelector('[aria-selected="true"]');
 check(warpRow && warpRow.getBoundingClientRect().height > 0, 'Connection mode selector opens on the home page');
@@ -182,6 +190,13 @@ check($('warp-mode-options').hidden && $('warp-mode-label').textContent === 'Р�
 check(!$('warp-proxy').hidden && $('warp-proxy-endpoint').textContent.includes('40000'), 'Local proxy reports endpoint and type');
 $('warp-port').value = '40001'; $('warp-port-form').requestSubmit(); await wait(200);
 check(port === 40001 && $('warp-proxy-endpoint').textContent.includes('40001'), 'Proxy port changes and refreshes');
+for (let i = 0; i < 30 && $('warp-connect').classList.contains('ui-connecting'); i++) await wait(50);
+check(!$('warp-card').querySelector('.ui-connection-frame, .ui-connection-indicator'), 'The completed animation releases the frame and button');
+check(getComputedStyle($('connect-btn')).backgroundColor === getComputedStyle($('warp-connect')).backgroundColor, 'Connected buttons use the same fill');
+for (const [left, right] of [['connect-btn', 'warp-connect'], ['check-status-btn', 'warp-refresh']]) {
+  const a = $(left).getBoundingClientRect(), b = $(right).getBoundingClientRect();
+  check((left !== 'connect-btn' || Math.abs(a.width - b.width) < 1) && a.height === b.height, `${left} and ${right} align; settings stays available beside WARP status`);
+}
 $('warp-sites').open = true;
 check($('warp-sites-domains').value === 'example.org', 'Saved website domains load from the backend');
 $('warp-sites-add').click();

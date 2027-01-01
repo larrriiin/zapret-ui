@@ -1,3 +1,5 @@
+import { snapshotReader } from '../lib/polling.js';
+import { showAlert } from '../lib/dom.js';
 import { $, invoke } from '../lib/core.js';
 import { state } from '../lib/state.js';
 import { restartServiceIfRunning } from '../lib/restart.js';
@@ -82,16 +84,11 @@ export function updateFiltersUI(filters) {
   setCardDisabled('game-all', !gameOn);
   setCardDisabled('game-tcp', !gameOn);
   setCardDisabled('game-udp', !gameOn);
-
-  const tcpRange = $('game-tcp-range');
-  const udpRange = $('game-udp-range');
-  if (tcpRange && document.activeElement !== tcpRange) tcpRange.value = filters.game_tcp_range || '1024-65535';
-  if (udpRange && document.activeElement !== udpRange) udpRange.value = filters.game_udp_range || '1024-65535';
 }
 
-export async function pollFilters() {
-  try {
-    const filters = await invoke('get_filters_status');
+export const pollFilters = snapshotReader(
+  () => invoke('get_filters_status'),
+  filters => {
     state.currentFilters = filters;
     if (filters.game_filter !== 'disabled') {
       state.previousGameFilter = filters.game_filter;
@@ -100,10 +97,8 @@ export async function pollFilters() {
       state.previousIPSet = filters.ipset;
     }
     updateFiltersUI(filters);
-  } catch (err) {
-    console.error('Ошибка опроса фильтров:', err);
-  }
-}
+  },
+);
 
 export async function handleGameFilterChange(mode) {
   if (mode === state.currentFilters?.game_filter) return;
@@ -113,6 +108,7 @@ export async function handleGameFilterChange(mode) {
     await restartServiceIfRunning();
   } catch (err) {
     console.error('Ошибка смены Game Filter:', err);
+    if (err?.code !== 'elevation_required') await showAlert(t('game_filter_save_failed'));
   }
 }
 
@@ -124,6 +120,7 @@ export async function handleIPSetFilterChange(mode) {
     await restartServiceIfRunning();
   } catch (err) {
     console.error('Ошибка смены IPSet Filter:', err);
+    if (err?.code !== 'elevation_required') await showAlert(t('ipset_save_failed'));
   }
 }
 
@@ -160,6 +157,7 @@ export function initFilterButtons() {
     portsStatus?.classList.add('hidden');
     lastFocus?.focus({ preventScroll: true });
   };
+  // Only initialize the draft on open. Background refreshes must not overwrite edits.
   const openPorts = () => {
     lastFocus = portsOpen;
     const filters = state.currentFilters;
